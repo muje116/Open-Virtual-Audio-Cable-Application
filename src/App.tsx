@@ -96,6 +96,7 @@ function App() {
   const [selectedInput, setSelectedInput] = useState<string | null>(null);
   const [selectedOutput, setSelectedOutput] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [backendAvailable, setBackendAvailable] = useState(false);
   const [newDeviceName, setNewDeviceName] = useState("");
   const [presetNames, setPresetNames] = useState<string[]>([]);
   const [dspSettings, setDspSettings] = useState<Record<string, DspSettings>>({});
@@ -115,6 +116,7 @@ function App() {
   const loadDevices = useCallback(async () => {
     try {
       const devices = await invoke<BackendDevice[]>("get_audio_devices");
+      setBackendAvailable(true);
       const mapped: Device[] = devices.map((d) => ({
         id: d.id,
         name: d.name,
@@ -132,6 +134,7 @@ function App() {
       setInputDevices(inputs);
       setOutputDevices(outputs);
     } catch (error) {
+      setBackendAvailable(false);
       console.error("Failed to load devices:", error);
       setInputDevices([
         { id: "mic_1", name: "Default Microphone", deviceType: "Microphone", sampleRate: 48000, channels: 2 },
@@ -387,6 +390,18 @@ function App() {
     }
   };
 
+  const persistConfig = async (next: AppConfig) => {
+    const previous = config;
+    setConfig(next);
+    try {
+      await invoke("update_config", { config: next });
+    } catch (error) {
+      setConfig(previous);
+      console.error("Failed to update settings:", error);
+      notify("error", "Could not save settings");
+    }
+  };
+
   const handleAddRoute = () => {
     if (inputDevices.length > 0 && outputDevices.length > 0) {
       const inputId = selectedInput || inputDevices[0].id;
@@ -395,18 +410,35 @@ function App() {
     }
   };
 
+  const toggleAllRoutesMute = useCallback(async () => {
+    if (routes.length === 0) return;
+    const nextMuted = routes.some((route) => !route.muted);
+    setRoutes((current) => current.map((route) => ({ ...route, muted: nextMuted })));
+    const results = await Promise.allSettled(
+      routes.map((route) => invoke("set_mute", {
+        input_id: route.inputId,
+        output_id: route.outputId,
+        muted: nextMuted,
+      }))
+    );
+    if (results.some((result) => result.status === "rejected")) {
+      await loadRoutes();
+      notify("error", "Some routes could not be updated; refreshed route state");
+    }
+  }, [routes, loadRoutes, notify]);
+
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key === "m") {
+      const target = e.target as HTMLElement | null;
+      const editingText = target?.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target?.tagName ?? "");
+      if (!editingText && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "m") {
         e.preventDefault();
-        for (const r of routes) {
-          handleMuteToggle(r.inputId, r.outputId);
-        }
+        void toggleAllRoutesMute();
       }
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  });
+  }, [toggleAllRoutesMute]);
 
   const loopbackActive = routes.some((r) => r.inputId === "loopback_default");
 
@@ -495,6 +527,11 @@ function App() {
       </header>
 
       <main className="p-6">
+        {!isLoading && !backendAvailable && (
+          <div role="status" className="mb-5 rounded-xl border border-amber-400/30 bg-amber-400/10 px-4 py-3 text-sm text-amber-200">
+            Preview mode: the desktop audio backend is unavailable. Sample devices below are mock data; audio routing and settings will not persist.
+          </div>
+        )}
         {activeTab === "dashboard" && (
           <div className="space-y-6">
             {isLoading ? (
@@ -726,15 +763,13 @@ function App() {
         )}
 
         {activeTab === "mobile" && (
-          <div className="bg-gray-800 rounded-xl p-6 border border-gray-700">
-            <h2 className="text-xl font-semibold mb-4">Mobile Companion</h2>
-            <div className="space-y-4">
-              <p className="text-gray-400">Pair with mobile app to use phone microphone as input source.</p>
-              <div className="bg-gray-700 rounded-lg p-6 text-center">
-                <QrCodePlaceholder />
-                <p className="text-sm text-gray-400 mt-4">Scan QR code with mobile app to pair</p>
-              </div>
+          <div className="mx-auto max-w-3xl rounded-2xl border border-gray-700 bg-gray-800 p-8 shadow-sm">
+            <div className="mb-6 flex h-12 w-12 items-center justify-center rounded-2xl bg-primary-500/15 text-primary-400">
+              <Smartphone className="h-6 w-6" />
             </div>
+            <p className="mb-2 text-xs font-semibold uppercase tracking-[.18em] text-primary-400">Planned feature</p>
+            <h2 className="mb-3 text-2xl font-semibold">Mobile companion isn’t available yet</h2>
+            <p className="max-w-2xl text-gray-400">There is no mobile app, pairing service, or network audio transport in this build. This panel is informational only; it does not create a pairing code or claim a phone is connected.</p>
           </div>
         )}
 
@@ -748,8 +783,7 @@ function App() {
                   value={config?.buffer_size ?? 512}
                   onChange={async (e) => {
                     const next = { ...config!, buffer_size: parseInt(e.target.value, 10) };
-                    setConfig(next);
-                    try { await invoke("update_config", { config: next }); } catch {}
+                    await persistConfig(next);
                   }}
                   className="w-full px-4 py-2 bg-gray-700 rounded-lg border border-gray-600 focus:border-primary-500 focus:outline-none"
                 >
@@ -767,8 +801,7 @@ function App() {
                   value={config?.sample_rate ?? 48000}
                   onChange={async (e) => {
                     const next = { ...config!, sample_rate: parseInt(e.target.value, 10) };
-                    setConfig(next);
-                    try { await invoke("update_config", { config: next }); } catch {}
+                    await persistConfig(next);
                   }}
                   className="w-full px-4 py-2 bg-gray-700 rounded-lg border border-gray-600 focus:border-primary-500 focus:outline-none"
                 >
@@ -783,8 +816,7 @@ function App() {
                   value={config?.theme ?? "dark"}
                   onChange={async (e) => {
                     const next = { ...config!, theme: e.target.value };
-                    setConfig(next);
-                    try { await invoke("update_config", { config: next }); } catch {}
+                    await persistConfig(next);
                   }}
                   className="w-full px-4 py-2 bg-gray-700 rounded-lg border border-gray-600 focus:border-primary-500 focus:outline-none"
                 >
@@ -813,8 +845,7 @@ function App() {
                 <button
                   onClick={async () => {
                     const next = { ...config!, start_minimized: !config?.start_minimized };
-                    setConfig(next);
-                    try { await invoke("update_config", { config: next }); } catch {}
+                    await persistConfig(next);
                   }}
                   className={`w-12 h-6 rounded-full relative transition-colors ${
                     config?.start_minimized ? "bg-primary-600" : "bg-gray-600"
@@ -843,24 +874,6 @@ function App() {
           </div>
         </div>
       )}
-    </div>
-  );
-}
-
-function QrCodePlaceholder() {
-  return (
-    <div className="w-24 h-24 bg-white rounded grid grid-cols-5 grid-rows-5 gap-0.5 p-2 mx-auto">
-      {Array.from({ length: 25 }).map((_, i) => (
-        <div
-          key={i}
-          className={`rounded-sm ${
-            (i === 0 || i === 1 || i === 4 || i === 5 || i === 6 || i === 9 || i === 10 ||
-             i === 14 || i === 15 || i === 16 || i === 19 || i === 20 || i === 24)
-              ? "bg-black"
-              : "bg-gray-200"
-          }`}
-        />
-      ))}
     </div>
   );
 }

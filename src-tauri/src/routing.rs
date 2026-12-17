@@ -59,6 +59,14 @@ impl RoutingMatrix {
     }
 
     pub fn add_route(&mut self, input_id: String, output_id: String) -> Route {
+        if let Some(existing) = self
+            .routes
+            .values()
+            .find(|route| route.input_id == input_id && route.output_id == output_id)
+        {
+            return existing.clone();
+        }
+
         let id = format!("route_{}", self.next_route_id);
         self.next_route_id += 1;
 
@@ -138,6 +146,15 @@ mod tests {
 
         let all = matrix.get_all_routes();
         assert_eq!(all.len(), 1);
+    }
+
+    #[test]
+    fn adding_same_route_is_idempotent() {
+        let mut matrix = RoutingMatrix::new();
+        let first = matrix.add_route("mic_1".into(), "out_1".into());
+        let second = matrix.add_route("mic_1".into(), "out_1".into());
+        assert_eq!(first.id, second.id);
+        assert_eq!(matrix.get_all_routes().len(), 1);
     }
 
     #[test]

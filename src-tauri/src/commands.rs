@@ -86,6 +86,42 @@ fn convert_routes(routes: &[crate::routing::Route]) -> Vec<Route> {
     routes.iter().map(convert_route).collect()
 }
 
+fn validate_volume(volume: f32) -> Result<(), String> {
+    if !volume.is_finite() || !(0.0..=100.0).contains(&volume) {
+        return Err("Volume must be a finite value from 0 to 100".to_string());
+    }
+    Ok(())
+}
+
+fn validate_route_endpoints(input_id: &str, output_id: &str) -> Result<(), String> {
+    if input_id.trim().is_empty() || output_id.trim().is_empty() {
+        return Err("Route input and output must be selected".to_string());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod validation_tests {
+    use super::*;
+
+    #[test]
+    fn accepts_normal_volume_range_and_rejects_invalid_values() {
+        assert!(validate_volume(0.0).is_ok());
+        assert!(validate_volume(100.0).is_ok());
+        assert!(validate_volume(-0.1).is_err());
+        assert!(validate_volume(100.1).is_err());
+        assert!(validate_volume(f32::NAN).is_err());
+        assert!(validate_volume(f32::INFINITY).is_err());
+    }
+
+    #[test]
+    fn rejects_missing_route_endpoints() {
+        assert!(validate_route_endpoints("mic", "out").is_ok());
+        assert!(validate_route_endpoints("", "out").is_err());
+        assert!(validate_route_endpoints("mic", "  ").is_err());
+    }
+}
+
 fn find_route_id(inner: &InnerState, input_id: &str, output_id: &str) -> Option<String> {
     inner
         .routing_matrix
@@ -195,6 +231,8 @@ pub async fn set_route(
     muted: bool,
     state: State<'_, crate::AppState>,
 ) -> Result<(), String> {
+    validate_route_endpoints(&input_id, &output_id)?;
+    validate_volume(volume)?;
     let mut inner = state.inner().0.lock().await;
     let input_id_copy = input_id.clone();
     let output_id_copy = output_id.clone();
@@ -268,6 +306,8 @@ pub async fn set_volume(
     volume: f32,
     state: State<'_, crate::AppState>,
 ) -> Result<(), String> {
+    validate_route_endpoints(&input_id, &output_id)?;
+    validate_volume(volume)?;
     let mut inner = state.inner().0.lock().await;
     if let Some(route_id) = find_route_id(&inner, &input_id, &output_id) {
         if let Some(route) = inner.routing_matrix.get_route(&route_id) {

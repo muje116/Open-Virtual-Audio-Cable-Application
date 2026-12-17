@@ -5,6 +5,8 @@ export default defineConfig(async () => ({
   plugins: [react()],
   clearScreen: false,
   server: {
+    host: "0.0.0.0",
+    allowedHosts: [".e2b.app"],
     port: 1420,
     strictPort: true,
     watch: {
