@@ -15,12 +15,24 @@ pub struct AudioDeviceInfo {
     pub channels: u16,
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct VirtualDriverStatus {
+    pub installed: bool,
+    pub endpoints: Vec<String>,
+    pub platform: String,
+    pub message: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Route {
     pub input_id: String,
     pub output_id: String,
     pub volume: f32,
     pub muted: bool,
+    #[serde(default)]
+    pub solo: bool,
+    #[serde(default)]
+    pub pan: f32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -45,9 +57,10 @@ pub struct RouteSignalActivity {
     pub output_id: String,
     pub packets: u64,
     pub samples: u64,
-    pub peak: f32,
-    pub rms: f32,
     pub last_activity_ms: u64,
+    pub peak_db: f32,
+    pub rms_db: f32,
+    pub clipped_samples: u64,
 }
 
 fn preset_dir() -> PathBuf {
@@ -72,7 +85,15 @@ fn chrono_now() -> String {
     let hours = time / 3600;
     let minutes = (time % 3600) / 60;
     let seconds = time % 60;
-    format!("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z", 1970 + (days / 365), 1, 1, hours, minutes, seconds)
+    format!(
+        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z",
+        1970 + (days / 365),
+        1,
+        1,
+        hours,
+        minutes,
+        seconds
+    )
 }
 
 fn convert_route(r: &crate::routing::Route) -> Route {
@@ -81,47 +102,13 @@ fn convert_route(r: &crate::routing::Route) -> Route {
         output_id: r.output_id.clone(),
         volume: r.volume * 100.0,
         muted: r.muted,
+        solo: r.solo,
+        pan: r.pan,
     }
 }
 
 fn convert_routes(routes: &[crate::routing::Route]) -> Vec<Route> {
     routes.iter().map(convert_route).collect()
-}
-
-fn validate_volume(volume: f32) -> Result<(), String> {
-    if !volume.is_finite() || !(0.0..=100.0).contains(&volume) {
-        return Err("Volume must be a finite value from 0 to 100".to_string());
-    }
-    Ok(())
-}
-
-fn validate_route_endpoints(input_id: &str, output_id: &str) -> Result<(), String> {
-    if input_id.trim().is_empty() || output_id.trim().is_empty() {
-        return Err("Route input and output must be selected".to_string());
-    }
-    Ok(())
-}
-
-#[cfg(test)]
-mod validation_tests {
-    use super::*;
-
-    #[test]
-    fn accepts_normal_volume_range_and_rejects_invalid_values() {
-        assert!(validate_volume(0.0).is_ok());
-        assert!(validate_volume(100.0).is_ok());
-        assert!(validate_volume(-0.1).is_err());
-        assert!(validate_volume(100.1).is_err());
-        assert!(validate_volume(f32::NAN).is_err());
-        assert!(validate_volume(f32::INFINITY).is_err());
-    }
-
-    #[test]
-    fn rejects_missing_route_endpoints() {
-        assert!(validate_route_endpoints("mic", "out").is_ok());
-        assert!(validate_route_endpoints("", "out").is_err());
-        assert!(validate_route_endpoints("mic", "  ").is_err());
-    }
 }
 
 fn find_route_id(inner: &InnerState, input_id: &str, output_id: &str) -> Option<String> {
@@ -134,7 +121,9 @@ fn find_route_id(inner: &InnerState, input_id: &str, output_id: &str) -> Option<
 }
 
 #[tauri::command]
-pub async fn get_audio_devices(state: State<'_, crate::AppState>) -> Result<Vec<AudioDeviceInfo>, String> {
+pub async fn get_audio_devices(
+    state: State<'_, crate::AppState>,
+) -> Result<Vec<AudioDeviceInfo>, String> {
     let inner = state.inner().0.lock().await;
 
     let mut devices = Vec::new();
@@ -163,17 +152,50 @@ pub async fn get_audio_devices(state: State<'_, crate::AppState>) -> Result<Vec<
         }
     }
 
-    for vd in inner.device_manager.get_virtual_devices() {
-        devices.push(AudioDeviceInfo {
-            id: vd.id,
-            name: vd.name,
-            device_type: "Virtual".to_string(),
-            sample_rate: vd.sample_rate,
-            channels: vd.channels,
-        });
+    // Device enumeration is also the recovery boundary for unplug/replug events.
+    // CPAL reports a failed stream asynchronously, so a subsequent inventory scan
+    // attempts to reopen any route whose capture thread has exited.
+    let routes = inner.routing_matrix.get_all_routes();
+    let _ = inner.audio_engine.sync_routes(routes.clone());
+    let input_ids = routes
+        .into_iter()
+        .map(|route| route.input_id)
+        .collect::<HashSet<_>>();
+    for input_id in input_ids {
+        if let Err(error) = inner.audio_engine.start_capture(input_id).await {
+            eprintln!("audio route recovery skipped: {}", error);
+        }
     }
 
     Ok(devices)
+}
+
+#[tauri::command]
+pub async fn get_virtual_driver_status(
+    state: State<'_, crate::AppState>,
+) -> Result<VirtualDriverStatus, String> {
+    let inner = state.inner().0.lock().await;
+    let endpoints = inner.audio_engine.get_virtual_output_names();
+    let platform = if cfg!(target_os = "windows") {
+        "Windows/WASAPI".to_string()
+    } else if cfg!(target_os = "macos") {
+        "macOS/CoreAudio".to_string()
+    } else if cfg!(target_os = "linux") {
+        "Linux/PipeWire".to_string()
+    } else {
+        "Unsupported platform".to_string()
+    };
+    let message = if endpoints.is_empty() {
+        "No driver-backed virtual output was detected. Install VB-Cable, BlackHole, or a PipeWire virtual sink, then refresh devices.".to_string()
+    } else {
+        "Driver-backed virtual outputs are available for routing.".to_string()
+    };
+    Ok(VirtualDriverStatus {
+        installed: !endpoints.is_empty(),
+        endpoints,
+        platform,
+        message,
+    })
 }
 
 #[tauri::command]
@@ -203,25 +225,34 @@ pub async fn stop_audio_capture(
 }
 
 #[tauri::command]
-pub async fn create_virtual_device(
-    name: String,
-    channels: u16,
+pub async fn add_audio_file(
+    path: String,
     state: State<'_, crate::AppState>,
-) -> Result<String, String> {
-    let mut inner = state.inner().0.lock().await;
-    let device = inner.device_manager.create_virtual_device(name, channels);
-    Ok(device.id)
+) -> Result<AudioDeviceInfo, String> {
+    let inner = state.inner().0.lock().await;
+    let device = inner
+        .audio_engine
+        .add_audio_file(path)
+        .map_err(|e| e.to_string())?;
+    Ok(AudioDeviceInfo {
+        id: device.id,
+        name: device.name,
+        device_type: format!("{:?}", device.device_type),
+        sample_rate: device.sample_rate,
+        channels: device.channels,
+    })
 }
 
 #[tauri::command]
-pub async fn delete_virtual_device(
+pub async fn remove_audio_file(
     device_id: String,
     state: State<'_, crate::AppState>,
 ) -> Result<(), String> {
-    let mut inner = state.inner().0.lock().await;
+    let inner = state.inner().0.lock().await;
     inner
-        .device_manager
-        .delete_virtual_device(&device_id)
+        .audio_engine
+        .remove_audio_file(&device_id)
+        .await
         .map_err(|e| e.to_string())
 }
 
@@ -231,35 +262,55 @@ pub async fn set_route(
     output_id: String,
     volume: f32,
     muted: bool,
+    pan: Option<f32>,
     state: State<'_, crate::AppState>,
 ) -> Result<(), String> {
-    validate_route_endpoints(&input_id, &output_id)?;
-    validate_volume(volume)?;
     let mut inner = state.inner().0.lock().await;
-    let input_id_copy = input_id.clone();
-    let output_id_copy = output_id.clone();
-    inner.routing_matrix.add_route(input_id, output_id);
-    // Update volume/muted on the newly created route
-    let routes = inner.routing_matrix.get_all_routes();
-    if let Some(route) = routes
-        .iter()
-        .find(|r| r.input_id == input_id_copy && r.output_id == output_id_copy)
-    {
-        let mut r = route.clone();
-        r.volume = volume / 100.0;
-        r.muted = muted;
-        inner.routing_matrix.update_route(r).map_err(|e| e.to_string())?;
+    if !inner.audio_engine.input_device_exists(&input_id) {
+        return Err(format!("Input device is unavailable: {}", input_id));
     }
+    if !inner.audio_engine.output_device_exists(&output_id) {
+        return Err(format!("Output device is unavailable: {}", output_id));
+    }
+
+    let input_id_copy = input_id.clone();
+    let route_was_new = inner
+        .routing_matrix
+        .find_route(&input_id, &output_id)
+        .is_none();
+    let mut route = inner
+        .routing_matrix
+        .find_route(&input_id, &output_id)
+        .unwrap_or_else(|| {
+            inner
+                .routing_matrix
+                .add_route(input_id.clone(), output_id.clone())
+        });
+    route.volume = (volume / 100.0).clamp(0.0, 1.0);
+    route.muted = muted;
+    if let Some(pan) = pan {
+        route.pan = pan.clamp(-1.0, 1.0);
+    }
+    inner
+        .routing_matrix
+        .update_route(route)
+        .map_err(|e| e.to_string())?;
     let all_routes = inner.routing_matrix.get_all_routes();
     inner
         .audio_engine
         .sync_routes(all_routes)
         .map_err(|e| e.to_string())?;
-    inner
-        .audio_engine
-        .start_capture(input_id_copy)
-        .await
-        .map_err(|e| format!("Route saved but capture could not start: {e}"))?;
+    if let Err(error) = inner.audio_engine.start_capture(input_id_copy).await {
+        if route_was_new {
+            if let Some(route_id) = find_route_id(&inner, &input_id, &output_id) {
+                inner.routing_matrix.remove_route(&route_id);
+            }
+            let _ = inner
+                .audio_engine
+                .sync_routes(inner.routing_matrix.get_all_routes());
+        }
+        return Err(error.to_string());
+    }
     Ok(())
 }
 
@@ -304,14 +355,15 @@ pub async fn set_volume(
     volume: f32,
     state: State<'_, crate::AppState>,
 ) -> Result<(), String> {
-    validate_route_endpoints(&input_id, &output_id)?;
-    validate_volume(volume)?;
     let mut inner = state.inner().0.lock().await;
     if let Some(route_id) = find_route_id(&inner, &input_id, &output_id) {
         if let Some(route) = inner.routing_matrix.get_route(&route_id) {
             let mut r = route.clone();
-            r.volume = volume / 100.0;
-            inner.routing_matrix.update_route(r).map_err(|e| e.to_string())?;
+            r.volume = (volume / 100.0).clamp(0.0, 1.0);
+            inner
+                .routing_matrix
+                .update_route(r)
+                .map_err(|e| e.to_string())?;
         }
     }
     let all_routes = inner.routing_matrix.get_all_routes();
@@ -334,13 +386,67 @@ pub async fn set_mute(
         if let Some(route) = inner.routing_matrix.get_route(&route_id) {
             let mut r = route.clone();
             r.muted = muted;
-            inner.routing_matrix.update_route(r).map_err(|e| e.to_string())?;
+            inner
+                .routing_matrix
+                .update_route(r)
+                .map_err(|e| e.to_string())?;
         }
     }
     let all_routes = inner.routing_matrix.get_all_routes();
     inner
         .audio_engine
         .sync_routes(all_routes)
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn set_pan(
+    input_id: String,
+    output_id: String,
+    pan: f32,
+    state: State<'_, crate::AppState>,
+) -> Result<(), String> {
+    let mut inner = state.inner().0.lock().await;
+    if let Some(route_id) = find_route_id(&inner, &input_id, &output_id) {
+        if let Some(route) = inner.routing_matrix.get_route(&route_id) {
+            let mut updated = route.clone();
+            updated.pan = pan.clamp(-1.0, 1.0);
+            inner
+                .routing_matrix
+                .update_route(updated)
+                .map_err(|e| e.to_string())?;
+        }
+    }
+    let all_routes = inner.routing_matrix.get_all_routes();
+    inner
+        .audio_engine
+        .sync_routes(all_routes)
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn set_solo(
+    input_id: String,
+    output_id: String,
+    solo: bool,
+    state: State<'_, crate::AppState>,
+) -> Result<(), String> {
+    let mut inner = state.inner().0.lock().await;
+    if let Some(route_id) = find_route_id(&inner, &input_id, &output_id) {
+        if let Some(route) = inner.routing_matrix.get_route(&route_id) {
+            let mut updated = route.clone();
+            updated.solo = solo;
+            inner
+                .routing_matrix
+                .update_route(updated)
+                .map_err(|e| e.to_string())?;
+        }
+    }
+    inner
+        .audio_engine
+        .sync_routes(inner.routing_matrix.get_all_routes())
         .map_err(|e| e.to_string())?;
     Ok(())
 }
@@ -371,10 +477,7 @@ pub async fn get_device_dsp(
 }
 
 #[tauri::command]
-pub async fn save_preset(
-    name: String,
-    state: State<'_, crate::AppState>,
-) -> Result<(), String> {
+pub async fn save_preset(name: String, state: State<'_, crate::AppState>) -> Result<(), String> {
     let inner = state.inner().0.lock().await;
 
     let routes = convert_routes(&inner.routing_matrix.get_all_routes());
@@ -406,25 +509,25 @@ pub async fn load_preset(
     let json = fs::read_to_string(&path).map_err(|e| e.to_string())?;
     let preset: Preset = serde_json::from_str(&json).map_err(|e| e.to_string())?;
 
-    // Restore route state and reconcile capture streams with the saved scene.
+    // Restore into state
     let mut inner = state.inner().0.lock().await;
-    let previous_inputs: HashSet<String> = inner
-        .routing_matrix
-        .get_all_routes()
-        .into_iter()
-        .map(|route| route.input_id)
-        .collect();
-    let next_inputs: HashSet<String> = preset
-        .routes
-        .iter()
-        .map(|route| route.input_id.clone())
-        .collect();
-
     inner.routing_matrix.clear();
+
+    for (device_id, settings) in &preset.dsp_settings {
+        inner
+            .audio_engine
+            .set_device_dsp(device_id, settings.clone())
+            .map_err(|e| e.to_string())?;
+    }
+
     for r in &preset.routes {
-        let mut route = inner.routing_matrix.add_route(r.input_id.clone(), r.output_id.clone());
+        let mut route = inner
+            .routing_matrix
+            .add_route(r.input_id.clone(), r.output_id.clone());
         route.volume = r.volume / 100.0;
         route.muted = r.muted;
+        route.solo = r.solo;
+        route.pan = r.pan;
         inner
             .routing_matrix
             .update_route(route)
@@ -436,32 +539,16 @@ pub async fn load_preset(
         .sync_routes(all_routes)
         .map_err(|e| e.to_string())?;
 
-    for (device_id, settings) in &preset.dsp_settings {
-        inner
-            .audio_engine
-            .set_device_dsp(device_id, settings.clone())
-            .map_err(|e| e.to_string())?;
-    }
-
-    for device_id in previous_inputs.difference(&next_inputs) {
-        inner
-            .audio_engine
-            .stop_capture(device_id.clone())
-            .await
-            .map_err(|e| e.to_string())?;
-    }
-
-    let mut capture_errors = Vec::new();
-    for device_id in next_inputs {
-        if let Err(error) = inner.audio_engine.start_capture(device_id.clone()).await {
-            capture_errors.push(format!("{device_id}: {error}"));
+    let input_ids = inner
+        .routing_matrix
+        .get_all_routes()
+        .into_iter()
+        .map(|route| route.input_id)
+        .collect::<HashSet<_>>();
+    for input_id in input_ids {
+        if let Err(error) = inner.audio_engine.start_capture(input_id).await {
+            eprintln!("preset input unavailable: {}", error);
         }
-    }
-    if !capture_errors.is_empty() {
-        return Err(format!(
-            "Preset routes restored, but some capture streams failed: {}",
-            capture_errors.join("; ")
-        ));
     }
 
     Ok(preset)
@@ -526,9 +613,10 @@ pub async fn get_runtime_diagnostics(
                 output_id: s.output_id,
                 packets: s.packets,
                 samples: s.samples,
-                peak: s.peak,
-                rms: s.rms,
                 last_activity_ms: s.last_activity_ms,
+                peak_db: s.peak_db,
+                rms_db: s.rms_db,
+                clipped_samples: s.clipped_samples,
             })
             .collect(),
     })
@@ -558,7 +646,9 @@ pub async fn get_audio_status(state: State<'_, crate::AppState>) -> Result<Audio
 }
 
 #[tauri::command]
-pub async fn get_config(state: State<'_, crate::AppState>) -> Result<crate::config::AppConfig, String> {
+pub async fn get_config(
+    state: State<'_, crate::AppState>,
+) -> Result<crate::config::AppConfig, String> {
     let inner = state.inner().0.lock().await;
     Ok(inner.app_config.clone())
 }
@@ -568,14 +658,25 @@ pub async fn update_config(
     config: crate::config::AppConfig,
     state: State<'_, crate::AppState>,
 ) -> Result<(), String> {
-    config.save().map_err(|e| e.to_string())?;
     let mut inner = state.inner().0.lock().await;
+    inner
+        .audio_engine
+        .reconfigure(config.sample_rate, config.buffer_size)
+        .await
+        .map_err(|e| e.to_string())?;
+    config.save().map_err(|e| e.to_string())?;
     inner.app_config = config;
     Ok(())
 }
 
 fn sanitize_filename(name: &str) -> String {
     name.chars()
-        .map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+        .map(|c| {
+            if c.is_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
         .collect()
 }

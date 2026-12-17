@@ -8,6 +8,10 @@ pub struct Route {
     pub output_id: String,
     pub volume: f32,
     pub muted: bool,
+    #[serde(default)]
+    pub solo: bool,
+    #[serde(default)]
+    pub pan: f32,
     pub dsp: DspConfig,
 }
 
@@ -40,6 +44,8 @@ impl Default for Route {
             output_id: String::new(),
             volume: 1.0,
             muted: false,
+            solo: false,
+            pan: 0.0,
             dsp: DspConfig::default(),
         }
     }
@@ -76,6 +82,8 @@ impl RoutingMatrix {
             output_id,
             volume: 1.0,
             muted: false,
+            solo: false,
+            pan: 0.0,
             dsp: DspConfig::default(),
         };
 
@@ -89,6 +97,13 @@ impl RoutingMatrix {
 
     pub fn get_route(&self, route_id: &str) -> Option<&Route> {
         self.routes.get(route_id)
+    }
+
+    pub fn find_route(&self, input_id: &str, output_id: &str) -> Option<Route> {
+        self.routes
+            .values()
+            .find(|route| route.input_id == input_id && route.output_id == output_id)
+            .cloned()
     }
 
     pub fn update_route(&mut self, route: Route) -> Result<(), String> {
@@ -143,6 +158,8 @@ mod tests {
         assert_eq!(route.output_id, "out_1");
         assert_eq!(route.volume, 1.0);
         assert!(!route.muted);
+        assert!(!route.solo);
+        assert_eq!(route.pan, 0.0);
 
         let all = matrix.get_all_routes();
         assert_eq!(all.len(), 1);

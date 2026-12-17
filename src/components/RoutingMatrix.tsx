@@ -1,10 +1,12 @@
-import { Volume2, VolumeX, Plus } from "lucide-react";
+import { Headphones, Volume2, VolumeX, Plus } from "lucide-react";
 
 interface Route {
   inputId: string;
   outputId: string;
   volume: number;
   muted: boolean;
+  solo: boolean;
+  pan: number;
 }
 
 interface RoutingMatrixProps {
@@ -14,6 +16,8 @@ interface RoutingMatrixProps {
   onRouteToggle: (inputId: string, outputId: string) => void;
   onVolumeChange: (inputId: string, outputId: string, volume: number) => void;
   onMuteToggle: (inputId: string, outputId: string) => void;
+  onSoloToggle: (inputId: string, outputId: string) => void;
+  onPanChange: (inputId: string, outputId: string, pan: number) => void;
   onAddRoute: () => void;
 }
 
@@ -24,6 +28,8 @@ export function RoutingMatrix({
   onRouteToggle,
   onVolumeChange,
   onMuteToggle,
+  onSoloToggle,
+  onPanChange,
   onAddRoute,
 }: RoutingMatrixProps) {
   const getRoute = (inputId: string, outputId: string) => {
@@ -77,22 +83,40 @@ export function RoutingMatrix({
                       >
                         {isActive ? (
                           <div className="space-y-2">
-                            <div className="flex items-center justify-between">
+                            <div className="flex items-center justify-between gap-2">
                               <span className="text-xs text-gray-400">Active</span>
-                              <button
-                                onClick={() => onMuteToggle(input.id, output.id)}
-                                className={`p-1 rounded ${
-                                  route.muted
-                                    ? "bg-red-500/20 text-red-400"
-                                    : "bg-gray-700 hover:bg-gray-600"
-                                }`}
-                              >
-                                {route.muted ? (
-                                  <VolumeX className="w-4 h-4" />
-                                ) : (
-                                  <Volume2 className="w-4 h-4" />
-                                )}
-                              </button>
+                              <div className="flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  title={route.solo ? "Disable solo" : "Solo route"}
+                                  aria-label={route.solo ? "Disable solo" : "Solo route"}
+                                  onClick={() => onSoloToggle(input.id, output.id)}
+                                  className={`p-1 rounded ${
+                                    route.solo
+                                      ? "bg-amber-500/20 text-amber-300"
+                                      : "bg-gray-700 hover:bg-gray-600"
+                                  }`}
+                                >
+                                  <Headphones className="w-4 h-4" />
+                                </button>
+                                <button
+                                  type="button"
+                                  title={route.muted ? "Unmute route" : "Mute route"}
+                                  aria-label={route.muted ? "Unmute route" : "Mute route"}
+                                  onClick={() => onMuteToggle(input.id, output.id)}
+                                  className={`p-1 rounded ${
+                                    route.muted
+                                      ? "bg-red-500/20 text-red-400"
+                                      : "bg-gray-700 hover:bg-gray-600"
+                                  }`}
+                                >
+                                  {route.muted ? (
+                                    <VolumeX className="w-4 h-4" />
+                                  ) : (
+                                    <Volume2 className="w-4 h-4" />
+                                  )}
+                                </button>
+                              </div>
                             </div>
                             <input
                               type="range"
@@ -108,8 +132,29 @@ export function RoutingMatrix({
                               }
                               className="w-full h-2 bg-gray-700 rounded-lg appearance-none cursor-pointer accent-primary-500"
                             />
-                            <div className="text-xs text-center text-gray-400">
-                              {route.volume}%
+                            <div className="flex justify-between text-xs text-gray-400">
+                              <span>Volume</span>
+                              <span>{route.volume}%</span>
+                            </div>
+                            <input
+                              type="range"
+                              min="-100"
+                              max="100"
+                              value={Math.round(route.pan * 100)}
+                              onChange={(e) =>
+                                onPanChange(
+                                  input.id,
+                                  output.id,
+                                  parseInt(e.target.value, 10) / 100
+                                )
+                              }
+                              title="Pan"
+                              className="w-full h-2 bg-gray-700 rounded-lg appearance-none cursor-pointer accent-primary-500"
+                            />
+                            <div className="flex justify-between text-xs text-gray-400">
+                              <span>L</span>
+                              <span>Pan {route.pan === 0 ? "C" : `${Math.round(Math.abs(route.pan) * 100)}% ${route.pan < 0 ? "L" : "R"}`}</span>
+                              <span>R</span>
                             </div>
                           </div>
                         ) : (

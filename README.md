@@ -18,20 +18,21 @@
 ## ✨ Features
 
 ### Core Functionality
-- 🎛️ **N×M Routing Matrix** - Route any input to any output with individual volume/mute controls
-- 🎚️ **Real-time VU Meters** - Visual audio level monitoring for all channels
+- 🎛️ **N×M Routing Matrix** - Route microphones, speaker loopbacks, files, and installed virtual endpoints with volume, mute, solo, and pan controls
+- 🎚️ **Real-time VU Meters** - Actual peak/RMS levels, clipping counts, route health, and latency diagnostics
 - 🎛️ **DSP Effects Chain** - Per-channel effects:
   - Gain control
   - 5-band parametric EQ
   - Noise gate
   - Compressor/limiter
 - 💾 **Preset Management** - Save and load routing configurations
-- 🔊 **Virtual Device Support** - Works with VB-Cable, BlackHole, and PipeWire
+- 🎵 **Audio File Inputs** - Decode and loop local WAV/MP3/FLAC/OGG/M4A/AIFF sources
+- 🔊 **Virtual Device Support** - Detects and routes to installed VB-Cable, BlackHole, and PipeWire endpoints
 
 ### Cross-Platform
-- **Windows** - WASAPI + VB-Cable or custom WDM driver
-- **macOS** - CoreAudio + BlackHole or AudioServerPlugin
-- **Linux** - PipeWire/PulseAudio (userspace, no kernel driver required)
+- **Windows** - CPAL/WASAPI capture and output plus default or per-speaker loopback; an external virtual driver is required for OS-level virtual endpoints
+- **macOS** - CPAL/CoreAudio output with an external virtual driver such as BlackHole
+- **Linux** - CPAL/PipeWire or PulseAudio output with an installed virtual sink
 
 ### Technical Highlights
 - ⚙️ **Configurable audio settings** - Buffer/sample-rate settings are exposed; latency targets still require measurement on real devices
