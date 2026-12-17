@@ -1,0 +1,34 @@
+# Branch review and completion plan
+
+## Review scope
+
+Reviewed the current branch at `0c96d2e` (the available checkout's only branch commit), the React/Tauri feature wiring, project status documentation, and the existing CI workflows. This is a source-level audit, not a claim that hardware audio was exercised.
+
+## Completeness assessment
+
+| Area | Assessment | Remaining validation/work |
+|---|---|---|
+| React dashboard, routing matrix, device list, FX controls, presets | UI components and Tauri IPC calls are present. | Run end-to-end against a live backend; verify error/loading/empty states and persisted edits. Browser preview fallback data must not be mistaken for operational audio. |
+| Status panel, theme, start-minimized, shortcuts | Feature work is present in the current implementation. | Exercise native window/tray behavior on each supported OS; verify shortcut conflicts and system-theme changes. |
+| Audio capture/output and routing | Rust modules and command handlers exist, but device/driver integration is platform-dependent. | Build/run on Windows, macOS, Linux; validate real loopback capture, output, device hotplug, channel/sample-rate negotiation, and latency. |
+| DSP | Controls and DSP module exist. | Validate algorithm correctness and real-time safety with audio fixtures, clipping/NaN cases, and parameter boundary tests. |
+| Virtual devices | External-driver workflow is documented; this application does not ship a universal virtual driver. | Provide/validate per-platform setup and graceful behavior when a driver is missing. |
+| Mobile/network audio | Described as future work; no companion application is in the repository. | Treat as a separate project milestone: transport, discovery/pairing, authentication, reconnect, and security tests. |
+| Automated verification | The branch has no frontend test framework/test files. CI workflows previously invoked npm using a nonexistent package-lock and ran ESLint without declaring it. | CI now uses the repository's pnpm lock, builds/typechecks frontend, and runs Rust formatting/tests/clippy. Add component and IPC integration tests as follow-up work. |
+
+## Changes in this review
+
+- Repaired frontend/backend quality workflow commands to match the checked-in pnpm lockfile and declared toolchain.
+- Repaired the build workflow to install with pnpm, invoke the local Tauri CLI, and use the current Linux AppIndicator package name.
+
+## Completion plan (priority order)
+
+1. **Establish repeatable verification:** make CI green on all three desktop platforms; add Vitest/React Testing Library coverage for route editing, presets, settings, and backend failure states; add Rust unit/integration tests for route validation, DSP, and serialization.
+2. **Audio correctness:** define supported device formats and route lifecycle; implement/test hotplug and stream teardown; verify DSP is allocation-free on the real-time callback and measure end-to-end latency under load.
+3. **Native UX and resilience:** test minimize/tray/restore and keyboard shortcuts on all OSes; persist settings safely; make missing drivers and unavailable devices explicit, actionable states rather than silently presenting mocks.
+4. **UI/design pass:** consolidate duplicate state and IPC handling, use a typed frontend service boundary, add accessible names/focus states, responsive layouts, consistent spacing/typography, and deliberate empty/loading/error states. Capture desktop and narrow-window screenshots as review artifacts.
+5. **Ship readiness:** document verified OS/driver combinations, signing/install/update behavior, privacy/security boundaries, and support limitations. Keep mobile/network streaming out of the “complete” feature list until its app and threat model exist.
+
+## Local verification limits
+
+Dependency resolution completed, but this environment's pnpm policy blocked the esbuild install script, so `pnpm build` could not run here. Rust/Cargo are not installed in this environment, so Rust tests, formatting, clippy, and native builds could not be run locally. The updated CI is intended to supply those toolchains; its results must be checked before merge. No physical audio device or OS-specific driver was available for hardware validation.
