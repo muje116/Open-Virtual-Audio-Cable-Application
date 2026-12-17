@@ -2,9 +2,9 @@ name: Build
 
 on:
   push:
-    branches: [main, develop]
+    branches: [main, develop, development]
   pull_request:
-    branches: [main, develop]
+    branches: [main, develop, development]
 
 env:
   CARGO_TERM_COLOR: always

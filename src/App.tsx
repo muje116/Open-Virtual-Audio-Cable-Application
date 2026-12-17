@@ -59,6 +59,8 @@ interface RouteSignalActivity {
   output_id: string;
   packets: number;
   samples: number;
+  peak: number;
+  rms: number;
   last_activity_ms: number;
 }
 
@@ -550,7 +552,8 @@ function App() {
 
                 <div className="grid grid-cols-3 gap-6">
                   <div className="bg-gray-800 rounded-xl p-6 border border-gray-700">
-                    <h3 className="text-lg font-semibold mb-3">Input Levels</h3>
+                    <h3 className="text-lg font-semibold mb-1">Source Route Peaks</h3>
+                    <p className="mb-3 text-xs text-gray-400">Post-processing and route gain</p>
                     <div className="space-y-4">
                       {inputDevices.map((device) => {
                         const routeActivity = (diagnostics?.route_signal_activity ?? [])
@@ -558,16 +561,15 @@ function App() {
                         const recent = routeActivity.filter(
                           (r) => Date.now() - r.last_activity_ms < staleThresholdSec * 1000
                         );
-                        const level = recent.length > 0
-                          ? Math.min(60, 10 + recent.reduce((s, r) => s + Math.log10(r.packets + 1), 0) * 8)
-                          : 0;
+                        const peak = recent.reduce((max, route) => Math.max(max, route.peak), 0);
+                        const level = peak > 0 ? Math.max(-60, 20 * Math.log10(peak)) : -60;
                         return <VuMeter key={device.id} level={level} label={device.name} />;
                       })}
                     </div>
                   </div>
 
                   <div className="bg-gray-800 rounded-xl p-6 border border-gray-700">
-                    <h3 className="text-lg font-semibold mb-3">Output Levels</h3>
+                    <h3 className="text-lg font-semibold mb-3">Routed Output Peaks</h3>
                     <div className="space-y-4">
                       {outputDevices.map((device) => {
                         const routeActivity = (diagnostics?.route_signal_activity ?? [])
@@ -575,9 +577,8 @@ function App() {
                         const recent = routeActivity.filter(
                           (r) => Date.now() - r.last_activity_ms < staleThresholdSec * 1000
                         );
-                        const level = recent.length > 0
-                          ? Math.min(60, 10 + recent.reduce((s, r) => s + Math.log10(r.packets + 1), 0) * 8)
-                          : 0;
+                        const peak = recent.reduce((max, route) => Math.max(max, route.peak), 0);
+                        const level = peak > 0 ? Math.max(-60, 20 * Math.log10(peak)) : -60;
                         return <VuMeter key={device.id} level={level} label={device.name} />;
                       })}
                     </div>

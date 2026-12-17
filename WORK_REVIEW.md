@@ -19,11 +19,12 @@ Reviewed the current branch at `0c96d2e` (the available checkout's only branch c
 ## Changes in this review
 
 - Repaired frontend/backend quality workflow commands to match the checked-in pnpm lockfile and declared toolchain.
-- Repaired the build workflow to install with pnpm, invoke the local Tauri CLI, and use the current Linux AppIndicator package name.
+- Repaired the build workflow to install with pnpm, invoke the local Tauri CLI, and use the current Linux AppIndicator package name; CI now also triggers for pull requests targeting this repository’s `development` base branch.
 - Reworked global UI styling with responsive layouts, consistent surfaces, type hierarchy, visible focus states, and light/dark theme tokens.
 - Replaced the fabricated mobile pairing QR with an explicit not-yet-implemented state and labeled fallback devices as preview-only.
 - Settings persistence failures now revert the UI and show an error; Ctrl/Cmd+M applies global mute/unmute consistently and avoids intercepting text-entry controls.
 - Made route creation idempotent and added backend validation/tests for route endpoints and volume bounds.
+- Added per-route peak/RMS measurements after processing and route gain; the dashboard meters now consume actual routed sample peaks in dBFS instead of fabricating a level from packet counts. These are not LUFS meters or raw pre-FX input measurements.
 
 ## Completion plan (priority order)
 
@@ -32,6 +33,19 @@ Reviewed the current branch at `0c96d2e` (the available checkout's only branch c
 3. **Native UX and resilience:** test minimize/tray/restore and keyboard shortcuts on all OSes; persist settings safely; make missing drivers and unavailable devices explicit, actionable states rather than silently presenting mocks.
 4. **UI/design follow-through:** the responsive styling, focus visibility, and backend-unavailable state are now improved. Still consolidate state/IPC behind a typed service, add automated accessibility and interaction tests, and review screenshots at desktop and narrow widths.
 5. **Ship readiness:** document verified OS/driver combinations, signing/install/update behavior, privacy/security boundaries, and support limitations. Keep mobile/network streaming out of the “complete” feature list until its app and threat model exist.
+
+## Cross-check against the supplied implementation plan
+
+The plan’s “implemented and verified” summary does **not** match the source currently present on this branch. A source audit found:
+
+- The audio backend enumerates devices with index-based `mic_N`/`out_N` IDs; it does not expose stable WASAPI endpoint IDs or per-speaker loopback devices. Windows loopback is only the default endpoint.
+- `DeviceType::AudioFile` and the Symphonia dependency exist, but there is no file picker/decoder/playback command or active file source pipeline in `audio.rs` or `commands.rs`.
+- The router forwards each input packet independently to an output stream. It does not implement an aligned multi-source output mixer; route state has no pan or solo fields.
+- Route stream handles are detached/infinite-loop threads; removing a route drops map entries but does not signal/join capture/output workers. No stream hotplug/reconciliation loop or restart policy was found.
+- Configured sample rate and buffer values are reported by the status command but are not applied when opening CPAL streams. The current route output stream uses the device default format/config.
+- At the start of this audit there were 19 `#[test]` declarations, not the 24 stated in the supplied plan. This pass adds three meter-statistics unit tests; the current source has 22 test declarations. No frontend test suite exists, and Rust tests have not been executed in this environment.
+
+Accordingly, the supplied plan’s completed claims are treated as unverified or absent until implemented and tested. The current PR only adds endpoint/volume validation tests and duplicate-route idempotence; it does not complete the product plan.
 
 ## Local verification limits
 

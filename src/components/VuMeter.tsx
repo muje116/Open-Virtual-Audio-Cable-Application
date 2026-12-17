@@ -1,26 +1,31 @@
 interface VuMeterProps {
-  level: number; // 0-100
+  /** Peak level in dBFS, clamped to the visible floor of -60 dBFS. */
+  level: number;
   label: string;
 }
 
 export function VuMeter({ level, label }: VuMeterProps) {
+  const dbfs = Math.max(-60, Math.min(0, level));
+  const fillPercent = Math.max(0, Math.min(100, 100 * 10 ** (dbfs / 20)));
+  const color = dbfs > -1 ? "#ef4444" : dbfs > -6 ? "#eab308" : "#22c55e";
+
   return (
     <div className="space-y-2">
       <div className="flex justify-between text-sm">
         <span className="text-gray-400">{label}</span>
-        <span className="text-gray-300">{level.toFixed(1)} dB</span>
+        <span className="text-gray-300">{dbfs <= -60 ? "−∞" : `${dbfs.toFixed(1)} dBFS`}</span>
       </div>
-      <div className="relative h-4 bg-gray-700 rounded-full overflow-hidden">
+      <div
+        role="meter"
+        aria-label={`${label} peak level`}
+        aria-valuemin={-60}
+        aria-valuemax={0}
+        aria-valuenow={dbfs}
+        className="relative h-3 overflow-hidden rounded-full bg-gray-700"
+      >
         <div
-          className="absolute top-0 left-0 h-full transition-all duration-100 ease-linear"
-          style={{
-            width: `${Math.min(level, 100)}%`,
-            background: level > 80
-              ? "linear-gradient(to right, #22c55e 0%, #22c55e 60%, #eab308 60%, #eab308 80%, #ef4444 80%)"
-              : level > 60
-              ? "linear-gradient(to right, #22c55e 0%, #22c55e 60%, #eab308 60%)"
-              : "#22c55e",
-          }}
+          className="absolute inset-y-0 left-0 transition-[width] duration-100 ease-linear"
+          style={{ width: `${fillPercent}%`, backgroundColor: color }}
         />
       </div>
     </div>

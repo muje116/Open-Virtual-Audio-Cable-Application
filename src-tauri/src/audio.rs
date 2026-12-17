@@ -65,6 +65,8 @@ pub struct RouteSignalStats {
     pub output_id: String,
     pub packets: u64,
     pub samples: u64,
+    pub peak: f32,
+    pub rms: f32,
     pub last_activity_ms: u64,
 }
 
@@ -73,6 +75,46 @@ pub struct RuntimeDiagnostics {
     pub active_capture_sources: Vec<String>,
     pub active_output_streams: Vec<String>,
     pub route_signal_activity: Vec<RouteSignalStats>,
+}
+
+fn signal_levels(samples: &[f32]) -> (f32, f32) {
+    let finite_samples = samples
+        .iter()
+        .map(|sample| if sample.is_finite() { *sample } else { 0.0 });
+    let values = finite_samples.collect::<Vec<_>>();
+    let peak = values
+        .iter()
+        .fold(0.0f32, |current, sample| current.max(sample.abs()));
+    let rms = if values.is_empty() {
+        0.0
+    } else {
+        (values.iter().map(|sample| sample * sample).sum::<f32>() / values.len() as f32).sqrt()
+    };
+    (peak, rms)
+}
+
+#[cfg(test)]
+mod meter_tests {
+    use super::signal_levels;
+
+    #[test]
+    fn calculates_peak_and_rms_for_audio_samples() {
+        let (peak, rms) = signal_levels(&[0.5, -1.0, 0.5, 0.0]);
+        assert_eq!(peak, 1.0);
+        assert!((rms - 0.6123724).abs() < 0.00001);
+    }
+
+    #[test]
+    fn empty_meter_window_is_silence() {
+        assert_eq!(signal_levels(&[]), (0.0, 0.0));
+    }
+
+    #[test]
+    fn ignores_non_finite_values_in_meter_statistics() {
+        let (peak, rms) = signal_levels(&[f32::NAN, f32::INFINITY, 0.5]);
+        assert_eq!(peak, 0.5);
+        assert!((rms - 0.5 / 3.0f32.sqrt()).abs() < 0.000001);
+    }
 }
 
 pub struct AudioEngine {
@@ -399,6 +441,7 @@ impl AudioEngine {
                         samples.iter().map(|s| s * route.volume).collect::<Vec<f32>>()
                     };
 
+                    let (packet_peak, packet_rms) = signal_levels(&mixed);
                     let now_ms = SystemTime::now()
                         .duration_since(UNIX_EPOCH)
                         .unwrap_or_default()
@@ -412,10 +455,14 @@ impl AudioEngine {
                             output_id: route.output_id.clone(),
                             packets: 0,
                             samples: 0,
+                            peak: 0.0,
+                            rms: 0.0,
                             last_activity_ms: 0,
                         });
                         entry.packets = entry.packets.saturating_add(1);
                         entry.samples = entry.samples.saturating_add(mixed.len() as u64);
+                        entry.peak = packet_peak;
+                        entry.rms = packet_rms;
                         entry.last_activity_ms = now_ms;
                     }
 

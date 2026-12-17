@@ -45,6 +45,8 @@ pub struct RouteSignalActivity {
     pub output_id: String,
     pub packets: u64,
     pub samples: u64,
+    pub peak: f32,
+    pub rms: f32,
     pub last_activity_ms: u64,
 }
 
@@ -495,6 +497,8 @@ pub async fn get_runtime_diagnostics(
                 output_id: s.output_id,
                 packets: s.packets,
                 samples: s.samples,
+                peak: s.peak,
+                rms: s.rms,
                 last_activity_ms: s.last_activity_ms,
             })
             .collect(),
