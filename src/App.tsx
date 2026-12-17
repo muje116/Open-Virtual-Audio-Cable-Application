@@ -256,7 +256,8 @@ function App() {
         setRoutes(routes.filter((r) => r !== existingRoute));
       } catch (error) {
         console.error("Failed to remove route:", error);
-        notify("error", "Failed to remove route");
+        await loadRoutes();
+        notify("error", "Could not confirm route removal; refreshed saved route state");
       }
     } else {
       try {
@@ -264,7 +265,8 @@ function App() {
         setRoutes([...routes, { inputId, outputId, volume: 100, muted: false }]);
       } catch (error) {
         console.error("Failed to set route:", error);
-        notify("error", "Failed to set route");
+        await loadRoutes();
+        notify("error", "Route saved, but its capture source may not be available");
       }
     }
   };
@@ -279,7 +281,8 @@ function App() {
       await invoke("set_volume", { input_id: inputId, output_id: outputId, volume });
     } catch (error) {
       console.error("Failed to set volume:", error);
-      notify("error", "Failed to update volume");
+      await loadRoutes();
+      notify("error", "Could not save volume; restored the saved route state");
     }
   };
 
@@ -296,7 +299,8 @@ function App() {
       await invoke("set_mute", { input_id: inputId, output_id: outputId, muted: newMuted });
     } catch (error) {
       console.error("Failed to set mute:", error);
-      notify("error", "Failed to update mute");
+      await loadRoutes();
+      notify("error", "Could not save mute state; restored the saved route state");
     }
   };
 
@@ -338,7 +342,8 @@ function App() {
       notify("success", `Preset loaded: ${name}`);
     } catch (error) {
       console.error("Failed to load preset:", error);
-      notify("error", "Failed to load preset");
+      await loadRoutes();
+      notify("error", "Preset state restored, but one or more audio sources could not start");
     }
   };
 

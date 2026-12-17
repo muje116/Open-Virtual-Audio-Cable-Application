@@ -24,6 +24,7 @@ Reviewed the current branch at `0c96d2e` (the available checkout's only branch c
 - Replaced the fabricated mobile pairing QR with an explicit not-yet-implemented state and labeled fallback devices as preview-only.
 - Settings persistence failures now revert the UI and show an error; Ctrl/Cmd+M applies global mute/unmute consistently and avoids intercepting text-entry controls.
 - Made route creation idempotent and added backend validation/tests for route endpoints and volume bounds.
+- Capture streams now receive a stop signal and are joined when their last route is removed; output stream workers receive stop signals when outputs are no longer routed. Preset loading reconciles its source capture set and reports unavailable capture sources; frontend refreshes the saved route state after a partial load failure.
 - Added per-route peak/RMS measurements after processing and route gain; the dashboard meters now consume actual routed sample peaks in dBFS instead of fabricating a level from packet counts. These are not LUFS meters or raw pre-FX input measurements.
 
 ## Completion plan (priority order)

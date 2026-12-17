@@ -1,7 +1,7 @@
 use crate::dsp::DspSettings;
 use crate::InnerState;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::PathBuf;
 use tauri::State;
@@ -259,11 +259,7 @@ pub async fn set_route(
         .audio_engine
         .start_capture(input_id_copy)
         .await
-        .map_err(|e| {
-            eprintln!("start_capture warning for route add: {}", e);
-            e.to_string()
-        })
-        .ok();
+        .map_err(|e| format!("Route saved but capture could not start: {e}"))?;
     Ok(())
 }
 
@@ -410,8 +406,20 @@ pub async fn load_preset(
     let json = fs::read_to_string(&path).map_err(|e| e.to_string())?;
     let preset: Preset = serde_json::from_str(&json).map_err(|e| e.to_string())?;
 
-    // Restore into state
+    // Restore route state and reconcile capture streams with the saved scene.
     let mut inner = state.inner().0.lock().await;
+    let previous_inputs: HashSet<String> = inner
+        .routing_matrix
+        .get_all_routes()
+        .into_iter()
+        .map(|route| route.input_id)
+        .collect();
+    let next_inputs: HashSet<String> = preset
+        .routes
+        .iter()
+        .map(|route| route.input_id.clone())
+        .collect();
+
     inner.routing_matrix.clear();
     for r in &preset.routes {
         let mut route = inner.routing_matrix.add_route(r.input_id.clone(), r.output_id.clone());
@@ -433,6 +441,27 @@ pub async fn load_preset(
             .audio_engine
             .set_device_dsp(device_id, settings.clone())
             .map_err(|e| e.to_string())?;
+    }
+
+    for device_id in previous_inputs.difference(&next_inputs) {
+        inner
+            .audio_engine
+            .stop_capture(device_id.clone())
+            .await
+            .map_err(|e| e.to_string())?;
+    }
+
+    let mut capture_errors = Vec::new();
+    for device_id in next_inputs {
+        if let Err(error) = inner.audio_engine.start_capture(device_id.clone()).await {
+            capture_errors.push(format!("{device_id}: {error}"));
+        }
+    }
+    if !capture_errors.is_empty() {
+        return Err(format!(
+            "Preset routes restored, but some capture streams failed: {}",
+            capture_errors.join("; ")
+        ));
     }
 
     Ok(preset)

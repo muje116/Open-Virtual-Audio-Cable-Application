@@ -6,6 +6,7 @@ use cpal::{Device, Host, Sample, SampleFormat, SizedSample, StreamConfig};
 use crossbeam_channel::{bounded, Receiver, Sender, TryRecvError};
 use parking_lot::{Mutex, RwLock};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
@@ -42,12 +43,13 @@ pub enum DeviceType {
 }
 
 struct CaptureHandle {
-    #[allow(dead_code)]
+    stop: Arc<AtomicBool>,
     thread_handle: thread::JoinHandle<()>,
 }
 
 struct OutputHandle {
     sender: Sender<Vec<f32>>,
+    stop: Arc<AtomicBool>,
 }
 
 #[derive(Clone)]
@@ -218,6 +220,16 @@ impl AudioEngine {
             .iter()
             .map(|r| r.output_id.clone())
             .collect::<Vec<_>>();
+        {
+            let mut active_outputs = self.active_outputs.lock();
+            active_outputs.retain(|id, handle| {
+                let keep = output_ids.contains(id);
+                if !keep {
+                    handle.stop.store(true, Ordering::Release);
+                }
+                keep
+            });
+        }
         for output_id in output_ids {
             self.ensure_output_stream_for_id(&output_id);
         }
@@ -241,34 +253,38 @@ impl AudioEngine {
         if device_id == LOOPBACK_DEFAULT_ID {
             let sender = self.audio_sender.clone();
             let dev_id = device_id.clone();
+            let stop = Arc::new(AtomicBool::new(false));
+            let thread_stop = stop.clone();
             let thread_handle = thread::spawn(move || {
-                if let Err(e) = Self::run_wasapi_loopback_capture(sender, dev_id, pipeline) {
+                if let Err(e) = Self::run_wasapi_loopback_capture(sender, dev_id, pipeline, thread_stop) {
                     eprintln!("loopback capture failed: {}", e);
                 }
             });
 
             self.active_captures
                 .lock()
-                .insert(device_id, CaptureHandle { thread_handle });
+                .insert(device_id, CaptureHandle { stop, thread_handle });
             return Ok(());
         }
 
         let device = self.resolve_input_device_by_id(&device_id)?;
         let config = device.default_input_config()?;
         let sender = self.audio_sender.clone();
+        let stop = Arc::new(AtomicBool::new(false));
+        let thread_stop = stop.clone();
 
         let dev_id = device_id.clone();
         let thread_handle = thread::spawn(move || {
             let run_result = match config.sample_format() {
-                SampleFormat::F32 => {
-                    Self::run_capture_stream::<f32>(&device, &config.into(), sender, dev_id, pipeline)
-                }
-                SampleFormat::I16 => {
-                    Self::run_capture_stream::<i16>(&device, &config.into(), sender, dev_id, pipeline)
-                }
-                SampleFormat::U16 => {
-                    Self::run_capture_stream::<u16>(&device, &config.into(), sender, dev_id, pipeline)
-                }
+                SampleFormat::F32 => Self::run_capture_stream::<f32>(
+                    &device, &config.into(), sender, dev_id, pipeline, thread_stop,
+                ),
+                SampleFormat::I16 => Self::run_capture_stream::<i16>(
+                    &device, &config.into(), sender, dev_id, pipeline, thread_stop,
+                ),
+                SampleFormat::U16 => Self::run_capture_stream::<u16>(
+                    &device, &config.into(), sender, dev_id, pipeline, thread_stop,
+                ),
                 _ => Err(anyhow::anyhow!("Unsupported input sample format")),
             };
 
@@ -279,12 +295,18 @@ impl AudioEngine {
 
         self.active_captures
             .lock()
-            .insert(device_id, CaptureHandle { thread_handle });
+            .insert(device_id, CaptureHandle { stop, thread_handle });
         Ok(())
     }
 
     pub async fn stop_capture(&self, device_id: String) -> Result<()> {
-        self.active_captures.lock().remove(&device_id);
+        if let Some(handle) = self.active_captures.lock().remove(&device_id) {
+            handle.stop.store(true, Ordering::Release);
+            handle
+                .thread_handle
+                .join()
+                .map_err(|_| anyhow::anyhow!("Capture thread panicked while stopping"))?;
+        }
         Ok(())
     }
 
@@ -360,6 +382,8 @@ impl AudioEngine {
 
         let outputs_arc = self.active_outputs.clone();
         let output_id_s = output_id.to_string();
+        let stop = Arc::new(AtomicBool::new(false));
+        let thread_stop = stop.clone();
 
         thread::spawn(move || {
             let already_exists = outputs_arc.lock().contains_key(&output_id_s);
@@ -407,12 +431,13 @@ impl AudioEngine {
                 output_id_s,
                 OutputHandle {
                     sender: tx,
+                    stop: stop.clone(),
                 },
             );
 
             let _stream = stream;
-            loop {
-                thread::sleep(Duration::from_secs(3600));
+            while !thread_stop.load(Ordering::Acquire) {
+                thread::sleep(Duration::from_millis(25));
             }
         });
     }
@@ -478,6 +503,7 @@ impl AudioEngine {
         sender: Sender<(String, Vec<f32>)>,
         device_id: String,
         pipeline: DspPipeline,
+        stop: Arc<AtomicBool>,
     ) -> Result<()>
     where
         T: Sample + SizedSample + Send + 'static,
@@ -496,9 +522,10 @@ impl AudioEngine {
         )?;
         stream.play()?;
         let _stream = stream;
-        loop {
-            thread::sleep(Duration::from_secs(3600));
+        while !stop.load(Ordering::Acquire) {
+            thread::sleep(Duration::from_millis(25));
         }
+        Ok(())
     }
 
     fn build_output_stream<T>(
@@ -550,6 +577,7 @@ impl AudioEngine {
         sender: Sender<(String, Vec<f32>)>,
         device_id: String,
         pipeline: DspPipeline,
+        stop: Arc<AtomicBool>,
     ) -> Result<()> {
         unsafe {
             CoInitializeEx(None, COINIT_MULTITHREADED).ok()?;
@@ -581,7 +609,7 @@ impl AudioEngine {
             let bits_per_sample = wf.wBitsPerSample;
             let is_float = wf.wFormatTag == 3 || (wf.wFormatTag == 0xFFFE && bits_per_sample == 32);
 
-            loop {
+            while !stop.load(Ordering::Acquire) {
                 let mut packet_size = capture_client.GetNextPacketSize()?;
 
                 while packet_size > 0 {
@@ -627,11 +655,9 @@ impl AudioEngine {
                 thread::sleep(Duration::from_millis(5));
             }
 
-            #[allow(unreachable_code)]
-            {
-                CoTaskMemFree(Some(mix_format as _));
-                Ok(())
-            }
+            audio_client.Stop()?;
+            CoTaskMemFree(Some(mix_format as _));
+            Ok(())
         }
     }
 }
