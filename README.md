@@ -34,10 +34,10 @@
 - **Linux** - PipeWire/PulseAudio (userspace, no kernel driver required)
 
 ### Technical Highlights
-- ⚡ **Low Latency** - Configurable buffer sizes (64-2048 samples)
-- 🔒 **Secure** - Tauri sandbox, minimal permissions
+- ⚙️ **Configurable audio settings** - Buffer/sample-rate settings are exposed; latency targets still require measurement on real devices
+- 🔒 **Tauri security boundary** - Tauri capabilities are configured; review permissions before adding plugins or commands
 - 🎨 **Modern UI** - React + TypeScript + Tailwind CSS
-- 🦀 **Performance** - Rust backend with lock-free audio path
+- 🦀 **Rust backend** - Audio-path real-time safety and performance require platform/hardware verification
 
 ---
 
@@ -157,11 +157,8 @@ src-tauri/             # Backend (Rust)
 # Development mode with hot-reload
 pnpm tauri:dev
 
-# Type check frontend
-npx tsc --noEmit
-
-# Lint frontend
-npx eslint src --ext .ts,.tsx
+# Typecheck and build frontend
+pnpm build
 
 # Format Rust code
 cargo fmt --manifest-path src-tauri/Cargo.toml
@@ -221,7 +218,7 @@ Contributions are welcome! Please follow these guidelines:
 ### Code Style
 
 - **Rust**: Use `cargo fmt` and `cargo clippy`
-- **TypeScript**: Use ESLint with Prettier
+- **TypeScript**: Keep code typed and run `pnpm build` (lint/formatter tooling is not configured yet)
 - **Components**: Use functional components with hooks
 
 ### Commit Messages
@@ -254,8 +251,8 @@ This project is licensed under the MIT License - see the [LICENSE](LICENSE) file
 ## 📞 Support
 
 - 📖 [Documentation](#-documentation)
-- 🐛 [Report Issues](https://github.com/yourusername/vac/issues)
-- 💬 [Discussions](https://github.com/yourusername/vac/discussions)
+- 🐛 [Report Issues](https://github.com/muje116/Open-Virtual-Audio-Cable-Application/issues)
+- 💬 [Discussions](https://github.com/muje116/Open-Virtual-Audio-Cable-Application/discussions)
 
 ---
 

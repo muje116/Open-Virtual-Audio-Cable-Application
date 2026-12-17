@@ -32,21 +32,22 @@ This guide covers:
 - [x] Added UX toasts for action failures and key successes.
 - [x] Added preset export/import commands and UI wiring.
 - [x] Fixed Add Route button behavior.
-- [x] Frontend type/build check passes (`npm run build`).
+- [x] Frontend TypeScript check and production bundle pass locally (`pnpm build`).
+- [ ] Native Rust build, hardware audio, device hotplug, and platform-specific driver behavior have not been verified in this environment.
 
 ## 3) End-to-End Validation Steps
 
 Run these from project root:
 
 ```powershell
-npm install
-npm run build
+pnpm install --frozen-lockfile
+pnpm build
 ```
 
 Then run Tauri app:
 
 ```powershell
-npm run tauri:dev
+pnpm tauri:dev
 ```
 
 Validation flow in app:
@@ -86,7 +87,7 @@ Use **x64 Native Tools Command Prompt for VS 2022** or a terminal launched after
 
 ```powershell
 cd D:\Projects\VAC
-npm run tauri:dev
+pnpm tauri:dev
 ```
 
 ## 5) Notes / Limitations
@@ -101,4 +102,4 @@ npm run tauri:dev
 - `LNK1104: cannot open file msvcrt.lib`:
   - MSVC runtime libs not available in current shell; use VS Native Tools prompt.
 - Frontend works but Tauri fails:
-  - Run `npm run build` first to isolate frontend vs native toolchain issue.
+  - Run `pnpm build` first to isolate frontend vs native toolchain issue.

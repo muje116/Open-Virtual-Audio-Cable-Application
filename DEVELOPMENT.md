@@ -214,18 +214,15 @@ pub fn process_samples(&self, samples: &[f32]) -> Vec<f32> {
 
 ## 🧪 Testing
 
-### Frontend Testing
+### Frontend Verification
+
+There is currently no frontend unit-test, ESLint, or Prettier setup in this repository. Use the supported typecheck/build command:
 
 ```bash
-# TypeScript type check
-npx tsc --noEmit
-
-# ESLint
-npx eslint src --ext .ts,.tsx
-
-# Format with Prettier
-npx prettier --write src/
+pnpm build
 ```
+
+Frontend component and IPC integration tests remain planned work; do not treat a successful bundle as end-to-end verification.
 
 ### Backend Testing
 
@@ -328,7 +325,7 @@ pnpm tauri build
 ### Code Style
 
 - **Rust**: Use `cargo fmt` for formatting
-- **TypeScript**: Use ESLint with Prettier
+- **TypeScript**: Run `pnpm build` (ESLint/Prettier are not currently configured)
 - **Components**: Use functional components with hooks
 
 ### Commit Messages

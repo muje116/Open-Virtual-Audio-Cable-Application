@@ -31,4 +31,4 @@ Reviewed the current branch at `0c96d2e` (the available checkout's only branch c
 
 ## Local verification limits
 
-Dependency resolution completed, but this environment's pnpm policy blocked the esbuild install script, so `pnpm build` could not run here. Rust/Cargo are not installed in this environment, so Rust tests, formatting, clippy, and native builds could not be run locally. The updated CI is intended to supply those toolchains; its results must be checked before merge. No physical audio device or OS-specific driver was available for hardware validation.
+`corepack pnpm build` completed successfully (TypeScript check plus Vite production bundle). The `pnpm` shim itself is not on PATH, so invoke pnpm through Corepack in this environment. Rust/Cargo are not installed here, so Rust tests, formatting, Clippy, and native builds could not be run locally. No physical audio device or OS-specific driver was available for hardware validation. CI checks and platform hardware tests must still pass before treating desktop audio behavior as verified.
