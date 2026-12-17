@@ -2,6 +2,8 @@
 
 ## Current Status
 
+The core desktop routing path is operational on the current development branch. The native backend now enumerates real devices, captures Windows speaker loopback, mixes routes into physical or installed virtual outputs, applies live DSP, reports actual meters, and persists routes/presets. See `IMPLEMENTATION_PLAN.md` for the current product roadmap and remaining professional features.
+
 ### ✅ Completed (Frontend + Project Structure)
 
 **Frontend UI (React + TypeScript + Tailwind CSS)**
@@ -10,14 +12,14 @@
 - Device manager for input/output selection
 - FX Chain editor (gain, noise gate, EQ, compressor)
 - Preset management system
-- Mobile companion pairing screen
+- Mobile companion status screen (pairing is disabled until a real protocol exists)
 - Settings configuration panel
 - Real-time VU meters
 - Responsive dark theme
 
 **Components Created**
 - `App.tsx` - Main application component
-- `RoutingMatrix.tsx` - N×M routing grid with volume/mute controls
+- `RoutingMatrix.tsx` - N×M routing grid with volume/mute/solo/pan controls
 - `VuMeter.tsx` - Audio level visualization
 - `DeviceList.tsx` - Audio device selection interface
 - `FxChain.tsx` - Per-channel DSP configuration
@@ -25,11 +27,11 @@
 
 **Backend Structure (Rust + Tauri v2)**
 - `main.rs` - Application entry point
-- `audio.rs` - Audio capture engine skeleton (cpal)
+- `audio.rs` - Audio capture, loopback, mixing, conversion, metering, and output lifecycle
 - `commands.rs` - Tauri IPC command handlers
 - `config.rs` - Configuration management
-- `devices.rs` - Virtual device management
-- `dsp.rs` - Audio processing pipeline skeleton
+- `devices.rs` - Installed virtual-device detection and legacy device metadata
+- `dsp.rs` - Live gain, gate, EQ, and compressor processing
 - `routing.rs` - Routing matrix logic
 
 **Documentation**
@@ -38,16 +40,13 @@
 - `DRIVER_INSTALL.md` - Driver installation instructions
 - `ARCHITECTURE.md` - System architecture documentation
 
-### ⏳ Pending (Requires Rust Installation)
+### ⏳ Pending (Advanced product work)
 
 **Audio Backend (Rust)**
-- Complete audio capture implementation with cpal
-- Implement platform-specific virtual device drivers
-- Complete DSP pipeline (gain, EQ, noise gate, compressor)
-- System tray/menu bar integration
-- Real-time audio level monitoring
-- File audio input support
-- Network audio streaming (for mobile companion)
+- Native hotplug notifications and identity-aware route reconciliation (periodic rescan/recovery is implemented)
+- Independent Monitor/Stream/Voice/VOD mix buses
+- Application/session capture, recording, soundboard, and authenticated network audio
+- Platform-specific virtual endpoint installation/repair packages
 
 **Mobile Companion (Flutter)**
 - Flutter project setup
@@ -65,7 +64,7 @@
 
 ### Prerequisites
 
-**Rust must be installed** to run the full application:
+**Rust must be installed** to build the full application:
 ```powershell
 # Download and run rustup-init.exe from https://rustup.rs/
 ```
@@ -86,22 +85,22 @@ This will:
 2. Start the React dev server
 3. Launch the Tauri application window
 
-### Current Behavior Without Rust
+### Browser-only Fallback
 
-The frontend is fully functional with mock data:
+When the React frontend is opened without the Tauri runtime, it uses a clearly separated fallback mode:
 - All UI components render correctly
-- Routing matrix works with mock devices
+- Routing matrix works with fallback devices
 - Tabs navigate properly
 - Settings panel displays options
 - Presets UI is functional
 
-When Tauri commands fail (no Rust backend), the app falls back to mock data so you can still explore the UI.
+When Tauri commands are unavailable, the fallback is useful for UI exploration only; it does not provide audio capture or routing.
 
 ## Next Steps
 
-### Immediate (To Enable Full Functionality)
+### Immediate Development Requirements
 
-1. **Install Rust**
+1. **Install Rust if building from source**
    - Download from https://rustup.rs/
    - Run `rustup-init.exe`
    - Restart terminal
@@ -123,30 +122,15 @@ When Tauri commands fail (no Rust backend), the app falls back to mock data so y
 
 ### Development Priorities
 
-1. **Complete Audio Backend**
-   - Finish `audio.rs` implementation
-   - Add error handling
-   - Implement hot-reload for device changes
+1. **Professional mixer workflows**
+   - Add independent Monitor, Stream, Voice, and VOD buses
+   - Add per-bus masters, ducking, recording, and source grouping
 
-2. **Implement Virtual Device Drivers**
-   - macOS: CoreAudio + BlackHole integration
-   - Windows: WASAPI + VB-Cable integration
-   - Linux: PipeWire/PulseAudio integration
+2. **Additional source types**
+   - Add application/session capture, authenticated network audio, soundboard transport, and mobile pairing
 
-3. **Complete DSP Pipeline**
-   - Implement actual EQ filtering
-   - Add compressor with attack/release
-   - Integrate noise gate with VAD
-
-4. **System Tray Integration**
-   - Add tray icon
-   - Quick mute/unmute
-   - Show active routes in tooltip
-
-5. **Mobile Companion**
-   - Set up Flutter project
-   - Implement audio streaming
-   - Add pairing UI
+3. **Release quality**
+   - Add native hotplug notifications, device repair guidance, CI hardware coverage, performance telemetry, and signed installers
 
 ## File Structure
 
@@ -165,11 +149,11 @@ d:/Projects/VAC/
 ├── src-tauri/                    # Backend (Rust)
 │   ├── src/
 │   │   ├── main.rs               # Entry point
-│   │   ├── audio.rs              # Audio capture (skeleton)
+│   │   ├── audio.rs              # Audio capture, loopback, mixing, DSP, and metering
 │   │   ├── commands.rs           # IPC commands
 │   │   ├── config.rs             # Configuration
 │   │   ├── devices.rs            # Device management
-│   │   ├── dsp.rs                # DSP pipeline (skeleton)
+│   │   ├── dsp.rs                # Stateful DSP pipeline
 │   │   └── routing.rs            # Routing logic
 │   ├── Cargo.toml                # Rust dependencies
 │   ├── tauri.conf.json           # Tauri config
@@ -201,11 +185,12 @@ d:/Projects/VAC/
 
 ## Known Limitations
 
-1. **Rust Required**: Full functionality requires Rust installation
+1. **Rust Required for Builds**: Release builds require Rust; packaged installers run without a local toolchain
 2. **Driver Installation**: Virtual audio drivers must be installed separately
-3. **Mock Data**: Without Rust backend, app uses mock data
-4. **No Audio Processing**: DSP pipeline is skeleton only
-5. **No Mobile Companion**: Flutter app not yet created
+3. **Browser-only fallback**: Without the Rust backend, fallback data is non-functional for audio
+4. **External virtual driver required**: VAC detects and routes to installed virtual endpoints but does not install a signed kernel/CoreAudio/PipeWire driver itself
+5. **No Mobile Companion**: the UI remains a status surface until a companion protocol/client is implemented
+6. **No application/session capture**: only OS-enumerated devices, Windows speaker loopback, and local audio files are available sources
 
 ## Performance Targets
 

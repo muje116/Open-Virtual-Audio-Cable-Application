@@ -26,7 +26,7 @@ impl Default for AppConfig {
 impl AppConfig {
     pub fn load() -> Result<Self, Box<dyn std::error::Error>> {
         let config_path = Self::config_path()?;
-        
+
         if config_path.exists() {
             let content = fs::read_to_string(&config_path)?;
             let config: AppConfig = serde_json::from_str(&content)?;
@@ -47,8 +47,7 @@ impl AppConfig {
     }
 
     fn config_path() -> Result<PathBuf, Box<dyn std::error::Error>> {
-        let mut path = dirs::config_dir()
-            .ok_or("Failed to get config directory")?;
+        let mut path = dirs::config_dir().ok_or("Failed to get config directory")?;
         path.push("vac");
         path.push("config.json");
         Ok(path)

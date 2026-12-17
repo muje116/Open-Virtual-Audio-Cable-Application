@@ -33,11 +33,9 @@ impl DspProcessor {
             .iter()
             .map(|&sample| {
                 let mut processed = sample * self.gain;
-
                 if self.noise_gate_enabled {
                     processed = self.apply_noise_gate(processed);
                 }
-
                 processed.clamp(-1.0, 1.0)
             })
             .collect()
@@ -65,16 +63,58 @@ impl DspProcessor {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
+struct BiquadState {
+    b0: f32,
+    b1: f32,
+    b2: f32,
+    a1: f32,
+    a2: f32,
+    z1: Vec<f32>,
+    z2: Vec<f32>,
+}
+
+impl BiquadState {
+    fn peaking(gain_db: f32, frequency: f32, sample_rate: f32, channels: usize) -> Self {
+        let safe_sample_rate = sample_rate.max(1_000.0);
+        let safe_frequency = frequency.min(safe_sample_rate * 0.45).max(1.0);
+        let omega = 2.0 * std::f32::consts::PI * safe_frequency / safe_sample_rate;
+        let alpha = omega.sin() / (2.0 * 1.0f32);
+        let amplitude = 10.0f32.powf(gain_db / 40.0);
+        let cos_omega = omega.cos();
+        let a0 = 1.0 + alpha / amplitude;
+
+        BiquadState {
+            b0: (1.0 + alpha * amplitude) / a0,
+            b1: (-2.0 * cos_omega) / a0,
+            b2: (1.0 - alpha * amplitude) / a0,
+            a1: (-2.0 * cos_omega) / a0,
+            a2: (1.0 - alpha / amplitude) / a0,
+            z1: vec![0.0; channels.max(1)],
+            z2: vec![0.0; channels.max(1)],
+        }
+    }
+
+    fn process(&mut self, sample: f32, channel: usize) -> f32 {
+        let channel = channel.min(self.z1.len() - 1);
+        let output = self.b0 * sample + self.z1[channel];
+        self.z1[channel] = self.b1 * sample - self.a1 * output + self.z2[channel];
+        self.z2[channel] = self.b2 * sample - self.a2 * output;
+        output
+    }
+}
+
+#[derive(Debug, Clone)]
 pub struct Equalizer {
     pub bands: [f32; 5],
+    sample_rate: f32,
+    channels: usize,
+    filters: Vec<BiquadState>,
 }
 
 impl Default for Equalizer {
     fn default() -> Self {
-        Equalizer {
-            bands: [0.0; 5],
-        }
+        Self::with_format([0.0; 5], 48_000, 2)
     }
 }
 
@@ -83,32 +123,51 @@ impl Equalizer {
         Self::default()
     }
 
-    pub fn process(&self, samples: &[f32]) -> Vec<f32> {
-        let sample_rate = 48000.0;
-        let frequencies = [60.0, 250.0, 1000.0, 4000.0, 16000.0];
-
-        samples.iter().map(|&sample| {
-            let mut output = sample;
-            for (i, &freq) in frequencies.iter().enumerate() {
-                let gain_db = self.bands[i];
-                if gain_db.abs() > 0.01 {
-                    output = self.apply_biquad_filter(output, freq, gain_db, sample_rate);
-                }
-            }
-            output.clamp(-1.0, 1.0)
-        }).collect()
+    pub fn with_format(bands: [f32; 5], sample_rate: u32, channels: u16) -> Self {
+        let mut equalizer = Equalizer {
+            bands,
+            sample_rate: sample_rate.max(1) as f32,
+            channels: usize::from(channels.max(1)),
+            filters: Vec::new(),
+        };
+        equalizer.rebuild_filters();
+        equalizer
     }
 
-    fn apply_biquad_filter(&self, sample: f32, freq: f32, gain_db: f32, sample_rate: f32) -> f32 {
-        let omega = 2.0 * std::f32::consts::PI * freq / sample_rate;
-        let gain_linear = 10.0_f32.powf(gain_db / 20.0);
-        let alpha = (omega / (1.0 + gain_linear)).tanh();
-        sample * (1.0 - alpha) + sample * gain_linear * alpha
+    fn rebuild_filters(&mut self) {
+        let frequencies = [60.0, 250.0, 1_000.0, 4_000.0, 16_000.0];
+        self.filters = frequencies
+            .into_iter()
+            .zip(self.bands)
+            .map(|(frequency, gain)| {
+                BiquadState::peaking(gain, frequency, self.sample_rate, self.channels)
+            })
+            .collect();
+    }
+
+    pub fn process(&mut self, samples: &[f32]) -> Vec<f32> {
+        if self.bands.iter().all(|gain| gain.abs() < 0.001) {
+            return samples.to_vec();
+        }
+
+        samples
+            .iter()
+            .enumerate()
+            .map(|(index, &sample)| {
+                let channel = index % self.channels;
+                let output = self
+                    .filters
+                    .iter_mut()
+                    .fold(sample, |value, filter| filter.process(value, channel));
+                output.clamp(-1.0, 1.0)
+            })
+            .collect()
     }
 
     pub fn set_band(&mut self, index: usize, gain: f32) {
         if index < 5 {
             self.bands[index] = gain.clamp(-12.0, 12.0);
+            self.rebuild_filters();
         }
     }
 }
@@ -120,17 +179,15 @@ pub struct Compressor {
     pub attack: f32,
     pub release: f32,
     pub enabled: bool,
+    #[serde(skip)]
+    envelope: f32,
+    #[serde(skip)]
+    sample_rate: f32,
 }
 
 impl Default for Compressor {
     fn default() -> Self {
-        Compressor {
-            threshold: -20.0,
-            ratio: 4.0,
-            attack: 0.01,
-            release: 0.1,
-            enabled: false,
-        }
+        Self::with_sample_rate(48_000)
     }
 }
 
@@ -139,36 +196,53 @@ impl Compressor {
         Self::default()
     }
 
-    pub fn process(&self, samples: &[f32]) -> Vec<f32> {
+    pub fn with_sample_rate(sample_rate: u32) -> Self {
+        Compressor {
+            threshold: -20.0,
+            ratio: 4.0,
+            attack: 0.01,
+            release: 0.1,
+            enabled: false,
+            envelope: 0.0,
+            sample_rate: sample_rate.max(1) as f32,
+        }
+    }
+
+    pub fn process(&mut self, samples: &[f32]) -> Vec<f32> {
         if !self.enabled {
+            self.envelope = 0.0;
             return samples.to_vec();
         }
 
-        let threshold_linear = 10.0_f32.powf(self.threshold / 20.0);
-        let ratio = self.ratio;
-        let attack_factor = self.attack.min(1.0);
-        let release_factor = self.release.min(1.0);
+        let threshold_linear = 10.0f32.powf(self.threshold / 20.0);
+        let ratio = self.ratio.max(1.0);
+        let attack_factor =
+            1.0 - (-1.0 / (self.attack.max(0.001) * self.sample_rate.max(1.0))).exp();
+        let release_factor =
+            1.0 - (-1.0 / (self.release.max(0.01) * self.sample_rate.max(1.0))).exp();
 
-        let mut envelope = 0.0;
-        samples.iter().map(|&sample| {
-            let input_level = sample.abs();
+        samples
+            .iter()
+            .map(|&sample| {
+                let input_level = sample.abs();
+                let factor = if input_level > self.envelope {
+                    attack_factor
+                } else {
+                    release_factor
+                };
+                self.envelope += (input_level - self.envelope) * factor;
 
-            if input_level > envelope {
-                envelope = envelope * (1.0 - attack_factor) + input_level * attack_factor;
-            } else {
-                envelope = envelope * (1.0 - release_factor) + input_level * release_factor;
-            }
+                let gain = if self.envelope > threshold_linear {
+                    let excess_db = 20.0 * (self.envelope / threshold_linear).log10();
+                    let reduction_db = excess_db * (1.0 - 1.0 / ratio);
+                    10.0f32.powf(-reduction_db / 20.0)
+                } else {
+                    1.0
+                };
 
-            let gain = if envelope > threshold_linear {
-                let excess_db = 20.0 * (envelope / threshold_linear).log10();
-                let reduction_db = excess_db * (1.0 - 1.0 / ratio);
-                10.0_f32.powf(-reduction_db / 20.0)
-            } else {
-                1.0
-            };
-
-            (sample * gain).clamp(-1.0, 1.0)
-        }).collect()
+                (sample * gain).clamp(-1.0, 1.0)
+            })
+            .collect()
     }
 
     pub fn set_threshold(&mut self, threshold: f32) {
@@ -192,7 +266,7 @@ impl Compressor {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DspSettings {
     pub gain: f32,
     pub noise_gate_enabled: bool,
@@ -226,24 +300,32 @@ impl DspSettings {
         DspProcessor {
             gain: self.gain,
             muted: false,
-            noise_gate_threshold: 10.0_f32.powf(self.noise_gate_threshold / 20.0),
+            noise_gate_threshold: 10.0f32.powf(self.noise_gate_threshold / 20.0),
             noise_gate_enabled: self.noise_gate_enabled,
         }
     }
 
     pub fn to_equalizer(&self) -> Equalizer {
-        Equalizer {
-            bands: self.eq_bands,
-        }
+        self.to_equalizer_for_format(48_000, 2)
+    }
+
+    pub fn to_equalizer_for_format(&self, sample_rate: u32, channels: u16) -> Equalizer {
+        Equalizer::with_format(self.eq_bands, sample_rate, channels)
     }
 
     pub fn to_compressor(&self) -> Compressor {
+        self.to_compressor_for_sample_rate(48_000)
+    }
+
+    pub fn to_compressor_for_sample_rate(&self, sample_rate: u32) -> Compressor {
         Compressor {
             threshold: self.compressor_threshold,
             ratio: self.compressor_ratio,
             attack: self.compressor_attack,
             release: self.compressor_release,
             enabled: self.compressor_enabled,
+            envelope: 0.0,
+            sample_rate: sample_rate.max(1) as f32,
         }
     }
 }
@@ -257,14 +339,22 @@ pub struct DspPipeline {
 
 impl DspPipeline {
     pub fn from_settings(settings: &DspSettings) -> Self {
+        Self::from_settings_for_format(settings, 48_000, 2)
+    }
+
+    pub fn from_settings_for_format(
+        settings: &DspSettings,
+        sample_rate: u32,
+        channels: u16,
+    ) -> Self {
         DspPipeline {
             processor: settings.to_processor(),
-            equalizer: settings.to_equalizer(),
-            compressor: settings.to_compressor(),
+            equalizer: settings.to_equalizer_for_format(sample_rate, channels),
+            compressor: settings.to_compressor_for_sample_rate(sample_rate),
         }
     }
 
-    pub fn process(&self, samples: &[f32]) -> Vec<f32> {
+    pub fn process(&mut self, samples: &[f32]) -> Vec<f32> {
         let samples = self.processor.process(samples);
         let samples = self.equalizer.process(&samples);
         self.compressor.process(&samples)
@@ -326,15 +416,24 @@ mod tests {
 
     #[test]
     fn test_equalizer_default_no_op() {
-        let eq = Equalizer::default();
+        let mut eq = Equalizer::default();
         let input = vec![0.5, -0.3, 0.0];
         let output = eq.process(&input);
         assert_eq!(output.len(), input.len());
+        assert_eq!(output, input);
+    }
+
+    #[test]
+    fn test_equalizer_changes_signal_when_band_is_boosted() {
+        let mut eq = Equalizer::with_format([6.0, 0.0, 0.0, 0.0, 0.0], 48_000, 1);
+        let input = vec![0.25; 256];
+        let output = eq.process(&input);
+        assert!(output.iter().any(|sample| (*sample - 0.25).abs() > 0.001));
     }
 
     #[test]
     fn test_compressor_disabled() {
-        let c = Compressor::default();
+        let mut c = Compressor::default();
         let input = vec![0.5, -0.3];
         let output = c.process(&input);
         assert_eq!(output, input);
@@ -342,22 +441,22 @@ mod tests {
 
     #[test]
     fn test_compressor_enabled() {
-        let mut c = Compressor::default();
+        let mut c = Compressor::with_sample_rate(48_000);
         c.enabled = true;
         c.threshold = -40.0;
         c.ratio = 10.0;
-        c.attack = 0.5;
-        c.release = 0.5;
-        let input = vec![0.9, 0.8, 0.1];
+        c.attack = 0.01;
+        c.release = 0.1;
+        let input = vec![0.9; 48_000];
         let output = c.process(&input);
         assert_eq!(output.len(), input.len());
-        assert!(output[0] < input[0]);
+        assert!(output.last().copied().unwrap_or_default() < input[0]);
     }
 
     #[test]
     fn test_dsp_settings_to_pipeline() {
         let settings = DspSettings::default();
-        let pipeline = DspPipeline::from_settings(&settings);
+        let mut pipeline = DspPipeline::from_settings(&settings);
         let input = vec![0.5, -0.3];
         let output = pipeline.process(&input);
         assert_eq!(output.len(), 2);
@@ -376,7 +475,7 @@ mod tests {
             compressor_attack: 0.01,
             compressor_release: 0.1,
         };
-        let pipeline = DspPipeline::from_settings(&settings);
+        let mut pipeline = DspPipeline::from_settings(&settings);
         let input = vec![0.5, 0.0, -0.5];
         let output = pipeline.process(&input);
         assert_eq!(output.len(), 3);

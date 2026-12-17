@@ -1,14 +1,15 @@
 interface VuMeterProps {
   level: number; // 0-100
+  db?: number;
   label: string;
 }
 
-export function VuMeter({ level, label }: VuMeterProps) {
+export function VuMeter({ level, db = -120, label }: VuMeterProps) {
   return (
     <div className="space-y-2">
       <div className="flex justify-between text-sm">
         <span className="text-gray-400">{label}</span>
-        <span className="text-gray-300">{level.toFixed(1)} dB</span>
+        <span className="text-gray-300">{db.toFixed(1)} dB</span>
       </div>
       <div className="relative h-4 bg-gray-700 rounded-full overflow-hidden">
         <div

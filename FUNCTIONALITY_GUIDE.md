@@ -9,16 +9,20 @@ This guide covers:
 ## 1) Current Functional Scope
 
 ### Frontend
-- Device listing, routing matrix, FX chain UI, presets UI, settings/mobile placeholders.
-- Route add/remove, route volume/mute updates.
+- Device listing for microphones, physical speakers, Windows speaker loopbacks, installed virtual endpoints, and audio files.
+- Routing matrix with add/remove, per-route volume, mute, solo, and pan controls.
+- FX chain UI, presets, runtime settings, diagnostics, driver status, and native audio-file selection.
+- The mobile tab is intentionally marked as unavailable until a real companion protocol exists.
 - Preset save/load/delete/export/import actions.
 - Toast notifications for success/error on backend actions.
 
 ### Backend (Tauri/Rust)
-- Audio device enumeration.
-- In-memory virtual device management (`create_virtual_device`, `delete_virtual_device`).
-- In-memory routing state management (`set_route`, `remove_route`, `get_routes`, `set_volume`, `set_mute`).
-- DSP settings persistence per input device (`set_device_dsp`, `get_device_dsp`).
+- CPAL device enumeration plus Windows WASAPI endpoint identity and default/per-device loopback capture.
+- Real physical and installed virtual output streams with route mixing, sample-rate conversion, channel mapping, bounded queues, pan, solo, and output limiting.
+- Routing state management (`set_route`, `remove_route`, `get_routes`, `set_volume`, `set_mute`, `set_solo`, `set_pan`).
+- Live DSP settings persistence per input device (`set_device_dsp`, `get_device_dsp`) with stateful EQ/compressor processing and signal metering.
+- Symphonia audio-file inputs with looped playback, DSP, routing, and removal.
+- Virtual-driver detection and runtime sample-rate/buffer reconfiguration.
 - Preset persistence to disk (`save_preset`, `load_preset`, `get_presets`, `delete_preset`).
 - Preset export/import (`export_preset`, `import_preset`).
 
@@ -33,6 +37,10 @@ This guide covers:
 - [x] Added preset export/import commands and UI wiring.
 - [x] Fixed Add Route button behavior.
 - [x] Frontend type/build check passes (`npm run build`).
+- [x] Native unit tests pass (`cargo test --manifest-path src-tauri/Cargo.toml`).
+- [x] Windows loopback can target the default speaker or a specific active output.
+- [x] Routes are validated against currently enumerated devices before capture starts.
+- [x] Stable route fields include solo and pan and are persisted in presets.
 
 ## 3) End-to-End Validation Steps
 
@@ -50,7 +58,7 @@ npm run tauri:dev
 ```
 
 Validation flow in app:
-1. Open **Devices** and create a virtual device.
+1. Install a real virtual driver such as VB-Cable, then open **Devices** and refresh the inventory.
 2. Open **Dashboard**, add a route, move volume, toggle mute.
 3. Open **FX Chain**, modify gain/noise gate/EQ/compressor.
 4. Open **Presets**, save a preset, load it, delete it.
@@ -91,8 +99,9 @@ npm run tauri:dev
 
 ## 5) Notes / Limitations
 
-- Virtual device creation is app-managed metadata (not OS kernel driver installation).
-- Real OS-level loopback/routing still depends on actual installed virtual audio driver stack (VB-Cable/BlackHole/PipeWire equivalents).
+- VAC detects and routes to installed virtual drivers; it does not create signed OS endpoints from an in-memory object.
+- Real OS-level loopback/routing still depends on the installed virtual audio driver stack (VB-Cable/BlackHole/PipeWire equivalents).
+- Native hotplug notifications, independent mix buses, application/session capture, network audio, recording, and mobile pairing are not implemented yet. The current build uses periodic device rescans and retries failed route captures.
 
 ## 6) Quick Troubleshooting
 

@@ -1,6 +1,7 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Settings, Mic, Volume2, Radio, Smartphone, LayoutGrid, Save } from "lucide-react";
+import { open } from "@tauri-apps/plugin-dialog";
+import { Settings, Mic, Volume2, Radio, Smartphone, LayoutGrid, Save, RefreshCw, FileAudio } from "lucide-react";
 import { RoutingMatrix } from "./components/RoutingMatrix";
 import { VuMeter } from "./components/VuMeter";
 import { DeviceList } from "./components/DeviceList";
@@ -30,6 +31,8 @@ interface Route {
   outputId: string;
   volume: number;
   muted: boolean;
+  solo: boolean;
+  pan: number;
 }
 
 interface BackendRoute {
@@ -39,6 +42,8 @@ interface BackendRoute {
   output_id?: string;
   volume: number;
   muted: boolean;
+  solo?: boolean;
+  pan?: number;
 }
 
 interface DspSettings {
@@ -60,12 +65,22 @@ interface RouteSignalActivity {
   packets: number;
   samples: number;
   last_activity_ms: number;
+  peak_db: number;
+  rms_db: number;
+  clipped_samples: number;
 }
 
 interface RuntimeDiagnostics {
   active_capture_sources: string[];
   active_output_streams: string[];
   route_signal_activity: RouteSignalActivity[];
+}
+
+interface VirtualDriverStatus {
+  installed: boolean;
+  endpoints: string[];
+  platform: string;
+  message: string;
 }
 
 interface AppConfig {
@@ -96,7 +111,6 @@ function App() {
   const [selectedInput, setSelectedInput] = useState<string | null>(null);
   const [selectedOutput, setSelectedOutput] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
-  const [newDeviceName, setNewDeviceName] = useState("");
   const [presetNames, setPresetNames] = useState<string[]>([]);
   const [dspSettings, setDspSettings] = useState<Record<string, DspSettings>>({});
   const [diagnostics, setDiagnostics] = useState<RuntimeDiagnostics | null>(null);
@@ -104,8 +118,10 @@ function App() {
   const [staleThresholdSec, setStaleThresholdSec] = useState<number>(5);
   const [config, setConfig] = useState<AppConfig | null>(null);
   const [audioStatus, setAudioStatus] = useState<AudioStatus | null>(null);
+  const [virtualDriverStatus, setVirtualDriverStatus] = useState<VirtualDriverStatus | null>(null);
   const [selectedFxRoute, setSelectedFxRoute] = useState<string | null>(null);
   const [toast, setToast] = useState<{ type: "success" | "error"; message: string } | null>(null);
+  const defaultPresetLoaded = useRef(false);
 
   const notify = useCallback((type: "success" | "error", message: string) => {
     setToast({ type, message });
@@ -125,21 +141,28 @@ function App() {
       const inputs = mapped.filter(
         (d) =>
           d.deviceType.includes("Microphone") ||
+          d.deviceType.includes("SpeakerLoopback") ||
           d.deviceType.includes("Network") ||
-          d.id === "loopback_default"
+          d.deviceType.includes("AudioFile") ||
+          d.id.startsWith("loopback_")
       );
-      const outputs = mapped.filter((d) => d.deviceType.includes("SystemAudio") || d.deviceType.includes("Virtual"));
+      const outputs = mapped.filter(
+        (d) =>
+          d.deviceType.includes("SpeakerOutput") ||
+          d.deviceType.includes("SystemAudio") ||
+          d.deviceType.includes("Virtual") ||
+          d.id.startsWith("out_")
+      );
       setInputDevices(inputs);
       setOutputDevices(outputs);
     } catch (error) {
       console.error("Failed to load devices:", error);
       setInputDevices([
         { id: "mic_1", name: "Default Microphone", deviceType: "Microphone", sampleRate: 48000, channels: 2 },
-        { id: "sys_1", name: "System Audio", deviceType: "SystemAudio", sampleRate: 48000, channels: 2 },
+        { id: "loopback_default", name: "System Speaker Loopback", deviceType: "SpeakerLoopback", sampleRate: 48000, channels: 2 },
       ]);
       setOutputDevices([
-        { id: "vac_1", name: "VAC-1 (Virtual)", deviceType: "Virtual", sampleRate: 48000, channels: 2 },
-        { id: "vac_2", name: "VAC-2 (Virtual)", deviceType: "Virtual", sampleRate: 48000, channels: 2 },
+        { id: "out_1", name: "Default Speakers", deviceType: "SpeakerOutput", sampleRate: 48000, channels: 2 },
       ]);
     } finally {
       setIsLoading(false);
@@ -155,6 +178,8 @@ function App() {
           outputId: r.outputId ?? r.output_id ?? "",
           volume: r.volume,
           muted: r.muted,
+          solo: r.solo ?? false,
+          pan: r.pan ?? 0,
         }))
       );
     } catch (error) {
@@ -169,6 +194,15 @@ function App() {
       setAudioStatus(s);
     } catch {
       // Status not available in mock mode
+    }
+  }, []);
+
+  const loadVirtualDriverStatus = useCallback(async () => {
+    try {
+      const status = await invoke<VirtualDriverStatus>("get_virtual_driver_status");
+      setVirtualDriverStatus(status);
+    } catch {
+      // Driver status is unavailable in mock mode.
     }
   }, []);
 
@@ -193,7 +227,7 @@ function App() {
 
   const loadDspSettings = useCallback(async (deviceId: string) => {
     try {
-      const settings = await invoke<DspSettings>("get_device_dsp", { device_id: deviceId });
+      const settings = await invoke<DspSettings>("get_device_dsp", { deviceId });
       setDspSettings((prev) => ({ ...prev, [deviceId]: settings }));
     } catch {
       // No DSP config yet — that's fine
@@ -206,7 +240,17 @@ function App() {
     loadPresets();
     loadConfig();
     loadStatus();
-  }, [loadDevices, loadRoutes, loadPresets, loadConfig, loadStatus]);
+    loadVirtualDriverStatus();
+  }, [loadDevices, loadRoutes, loadPresets, loadConfig, loadStatus, loadVirtualDriverStatus]);
+
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      void loadDevices();
+      void loadStatus();
+      void loadVirtualDriverStatus();
+    }, 4000);
+    return () => window.clearInterval(id);
+  }, [loadDevices, loadStatus, loadVirtualDriverStatus]);
 
   useEffect(() => {
     if (routes.length > 0) {
@@ -247,33 +291,41 @@ function App() {
     const existingRoute = routes.find((r) => r.inputId === inputId && r.outputId === outputId);
     if (existingRoute) {
       try {
-        await invoke("remove_route", { input_id: inputId, output_id: outputId });
+        await invoke("remove_route", { inputId, outputId });
         setRoutes(routes.filter((r) => r !== existingRoute));
       } catch (error) {
         console.error("Failed to remove route:", error);
-        notify("error", "Failed to remove route");
+        notify("error", `Failed to remove route: ${String(error)}`);
       }
     } else {
       try {
-        await invoke("set_route", { input_id: inputId, output_id: outputId, volume: 100, muted: false });
-        setRoutes([...routes, { inputId, outputId, volume: 100, muted: false }]);
+        await invoke("set_route", {
+          inputId,
+          outputId,
+          volume: 100,
+          muted: false,
+          pan: 0,
+        });
+        setRoutes([...routes, { inputId, outputId, volume: 100, muted: false, solo: false, pan: 0 }]);
       } catch (error) {
         console.error("Failed to set route:", error);
-        notify("error", "Failed to set route");
+        notify("error", `Failed to set route: ${String(error)}`);
       }
     }
   };
 
   const handleVolumeChange = async (inputId: string, outputId: string, volume: number) => {
+    const previousRoutes = routes;
     setRoutes(
       routes.map((r) =>
         r.inputId === inputId && r.outputId === outputId ? { ...r, volume } : r
       )
     );
     try {
-      await invoke("set_volume", { input_id: inputId, output_id: outputId, volume });
+      await invoke("set_volume", { inputId, outputId, volume });
     } catch (error) {
       console.error("Failed to set volume:", error);
+      setRoutes(previousRoutes);
       notify("error", "Failed to update volume");
     }
   };
@@ -282,28 +334,84 @@ function App() {
     const route = routes.find((r) => r.inputId === inputId && r.outputId === outputId);
     if (!route) return;
     const newMuted = !route.muted;
+    const previousRoutes = routes;
     setRoutes(
       routes.map((r) =>
         r.inputId === inputId && r.outputId === outputId ? { ...r, muted: newMuted } : r
       )
     );
     try {
-      await invoke("set_mute", { input_id: inputId, output_id: outputId, muted: newMuted });
+      await invoke("set_mute", { inputId, outputId, muted: newMuted });
     } catch (error) {
       console.error("Failed to set mute:", error);
+      setRoutes(previousRoutes);
       notify("error", "Failed to update mute");
     }
   };
 
-  const handleCreateDevice = async () => {
-    if (!newDeviceName.trim()) return;
+  const handleSoloToggle = async (inputId: string, outputId: string) => {
+    const route = routes.find((r) => r.inputId === inputId && r.outputId === outputId);
+    if (!route) return;
+    const solo = !route.solo;
+    setRoutes(
+      routes.map((r) =>
+        r.inputId === inputId && r.outputId === outputId ? { ...r, solo } : r
+      )
+    );
     try {
-      await invoke("create_virtual_device", { name: newDeviceName, channels: 2 });
-      setNewDeviceName("");
-      await loadDevices();
+      await invoke("set_solo", { inputId, outputId, solo });
     } catch (error) {
-      console.error("Failed to create device:", error);
-      notify("error", "Failed to create virtual device");
+      console.error("Failed to set solo:", error);
+      setRoutes(
+        routes.map((r) =>
+          r.inputId === inputId && r.outputId === outputId ? { ...r, solo: route.solo } : r
+        )
+      );
+      notify("error", "Failed to update solo");
+    }
+  };
+
+  const handlePanChange = async (inputId: string, outputId: string, pan: number) => {
+    const previousRoutes = routes;
+    setRoutes(
+      routes.map((r) =>
+        r.inputId === inputId && r.outputId === outputId ? { ...r, pan } : r
+      )
+    );
+    try {
+      await invoke("set_pan", { inputId, outputId, pan });
+    } catch (error) {
+      console.error("Failed to set pan:", error);
+      setRoutes(previousRoutes);
+      notify("error", "Failed to update pan");
+    }
+  };
+
+  const handleAddAudioFile = async () => {
+    try {
+      const selected = await open({
+        multiple: false,
+        directory: false,
+        filters: [{ name: "Audio files", extensions: ["wav", "mp3", "flac", "ogg", "m4a", "aiff"] }],
+      });
+      if (typeof selected !== "string") return;
+      await invoke("add_audio_file", { path: selected });
+      await loadDevices();
+      notify("success", "Audio file added as an input source");
+    } catch (error) {
+      console.error("Failed to add audio file:", error);
+      notify("error", "Failed to add audio file");
+    }
+  };
+
+  const handleRemoveAudioFile = async (deviceId: string) => {
+    try {
+      await invoke("remove_audio_file", { deviceId });
+      await loadDevices();
+      notify("success", "Audio file removed");
+    } catch (error) {
+      console.error("Failed to remove audio file:", error);
+      notify("error", "Failed to remove audio file");
     }
   };
 
@@ -327,6 +435,8 @@ function App() {
           outputId: r.outputId ?? r.output_id ?? "",
           volume: r.volume,
           muted: r.muted,
+          solo: r.solo ?? false,
+          pan: r.pan ?? 0,
         }))
       );
       await loadDevices();
@@ -336,6 +446,13 @@ function App() {
       notify("error", "Failed to load preset");
     }
   };
+
+  useEffect(() => {
+    const preset = config?.default_preset;
+    if (!preset || defaultPresetLoaded.current) return;
+    defaultPresetLoaded.current = true;
+    void handleLoadPreset(preset);
+  }, [config]);
 
   const handleDeletePreset = async (name: string) => {
     try {
@@ -380,7 +497,7 @@ function App() {
   const handleDspChange = async (deviceId: string, settings: DspSettings) => {
     setDspSettings((prev) => ({ ...prev, [deviceId]: settings }));
     try {
-      await invoke("set_device_dsp", { device_id: deviceId, settings });
+      await invoke("set_device_dsp", { deviceId, settings });
     } catch (error) {
       console.error("Failed to set DSP:", error);
       notify("error", "Failed to apply DSP settings");
@@ -408,7 +525,11 @@ function App() {
     return () => window.removeEventListener("keydown", handler);
   });
 
-  const loopbackActive = routes.some((r) => r.inputId === "loopback_default");
+  const loopbackActive = routes.some((r) => r.inputId.startsWith("loopback_"));
+  const availableDeviceIds = new Set([...inputDevices, ...outputDevices].map((device) => device.id));
+  const unavailableRoutes = routes.filter(
+    (route) => !availableDeviceIds.has(route.inputId) || !availableDeviceIds.has(route.outputId)
+  );
 
   return (
     <div className="min-h-screen bg-gray-900 text-white">
@@ -501,6 +622,33 @@ function App() {
               <div className="text-center py-12 text-gray-400">Loading devices...</div>
             ) : (
               <>
+                {unavailableRoutes.length > 0 && (
+                  <div className="rounded-lg border border-amber-500/50 bg-amber-500/10 p-4">
+                    <div className="flex items-start justify-between gap-4">
+                      <div>
+                        <div className="font-medium text-amber-200">Unavailable route detected</div>
+                        <div className="mt-1 text-sm text-gray-300">
+                          Reconnect the device and refresh, or remove the affected route.
+                        </div>
+                      </div>
+                      <span className="shrink-0 text-sm text-amber-200">{unavailableRoutes.length}</span>
+                    </div>
+                    <div className="mt-3 space-y-2">
+                      {unavailableRoutes.map((route) => (
+                        <div key={`${route.inputId}:${route.outputId}`} className="flex items-center justify-between gap-3 text-sm">
+                          <span className="truncate text-gray-300">{route.inputId} → {route.outputId}</span>
+                          <button
+                            type="button"
+                            onClick={() => void handleRouteToggle(route.inputId, route.outputId)}
+                            className="shrink-0 rounded bg-gray-700 px-3 py-1 text-xs hover:bg-gray-600"
+                          >
+                            Remove route
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
                 <RoutingMatrix
                   inputs={inputDevices}
                   outputs={outputDevices}
@@ -508,6 +656,8 @@ function App() {
                   onRouteToggle={handleRouteToggle}
                   onVolumeChange={handleVolumeChange}
                   onMuteToggle={handleMuteToggle}
+                  onSoloToggle={handleSoloToggle}
+                  onPanChange={handlePanChange}
                   onAddRoute={handleAddRoute}
                 />
 
@@ -521,10 +671,11 @@ function App() {
                         const recent = routeActivity.filter(
                           (r) => Date.now() - r.last_activity_ms < staleThresholdSec * 1000
                         );
-                        const level = recent.length > 0
-                          ? Math.min(60, 10 + recent.reduce((s, r) => s + Math.log10(r.packets + 1), 0) * 8)
-                          : 0;
-                        return <VuMeter key={device.id} level={level} label={device.name} />;
+                        const peakDb = recent.length > 0
+                          ? recent.reduce((level, r) => Math.max(level, r.peak_db), -120)
+                          : -120;
+                        const level = Math.max(0, Math.min(100, ((peakDb + 60) / 60) * 100));
+                        return <VuMeter key={device.id} level={level} db={peakDb} label={device.name} />;
                       })}
                     </div>
                   </div>
@@ -538,10 +689,11 @@ function App() {
                         const recent = routeActivity.filter(
                           (r) => Date.now() - r.last_activity_ms < staleThresholdSec * 1000
                         );
-                        const level = recent.length > 0
-                          ? Math.min(60, 10 + recent.reduce((s, r) => s + Math.log10(r.packets + 1), 0) * 8)
-                          : 0;
-                        return <VuMeter key={device.id} level={level} label={device.name} />;
+                        const peakDb = recent.length > 0
+                          ? recent.reduce((level, r) => Math.max(level, r.peak_db), -120)
+                          : -120;
+                        const level = Math.max(0, Math.min(100, ((peakDb + 60) / 60) * 100));
+                        return <VuMeter key={device.id} level={level} db={peakDb} label={device.name} />;
                       })}
                     </div>
                   </div>
@@ -619,7 +771,9 @@ function App() {
                               }`}
                             >
                               <div className="text-white">{r.input_id} → {r.output_id}</div>
-                              <div className="text-gray-400">packets: {r.packets} · samples: {r.samples}</div>
+                              <div className="text-gray-400">
+                                peak: {r.peak_db.toFixed(1)} dB · RMS: {r.rms_db.toFixed(1)} dB · clipped: {r.clipped_samples}
+                              </div>
                               <div className={`${isNoSignal ? "text-red-300" : isStale ? "text-amber-300" : "text-gray-500"}`}>
                                 {isNoSignal
                                   ? "No signal"
@@ -642,12 +796,60 @@ function App() {
 
         {activeTab === "devices" && (
           <div className="space-y-6">
+            <div className="flex items-center justify-between">
+              <div>
+                <h2 className="text-xl font-semibold">Devices</h2>
+                <p className="text-sm text-gray-400">Refresh after connecting or disconnecting audio hardware.</p>
+              </div>
+              <button
+                onClick={async () => {
+                  await loadDevices();
+                  await loadVirtualDriverStatus();
+                }}
+                className="flex items-center gap-2 px-4 py-2 bg-gray-700 hover:bg-gray-600 rounded-lg transition-colors"
+              >
+                <RefreshCw className="w-4 h-4" />
+                Refresh devices
+              </button>
+            </div>
+            {virtualDriverStatus && (
+              <div className={`rounded-xl border p-4 ${
+                virtualDriverStatus.installed
+                  ? "border-emerald-500/50 bg-emerald-500/10"
+                  : "border-amber-500/50 bg-amber-500/10"
+              }`}>
+                <div className="flex items-start justify-between gap-4">
+                  <div>
+                    <div className="font-medium">
+                      {virtualDriverStatus.installed ? "Virtual audio driver detected" : "Virtual audio driver required"}
+                    </div>
+                    <div className="mt-1 text-sm text-gray-300">{virtualDriverStatus.message}</div>
+                    <div className="mt-2 text-xs text-gray-400">Platform backend: {virtualDriverStatus.platform}</div>
+                  </div>
+                  <button
+                    onClick={async () => {
+                      await loadDevices();
+                      await loadVirtualDriverStatus();
+                    }}
+                    className="shrink-0 rounded-lg bg-gray-700 px-3 py-2 text-sm hover:bg-gray-600"
+                  >
+                    Recheck
+                  </button>
+                </div>
+                {virtualDriverStatus.endpoints.length > 0 && (
+                  <div className="mt-3 text-xs text-emerald-200">
+                    Available: {virtualDriverStatus.endpoints.join(", ")}
+                  </div>
+                )}
+              </div>
+            )}
             <div className="grid grid-cols-2 gap-6">
               <DeviceList
                 devices={inputDevices}
                 title="Input Devices"
                 selectedDevice={selectedInput}
                 onSelectDevice={setSelectedInput}
+                onRemoveDevice={handleRemoveAudioFile}
               />
               <DeviceList
                 devices={outputDevices}
@@ -657,23 +859,27 @@ function App() {
               />
             </div>
             <div className="bg-gray-800 rounded-xl p-6 border border-gray-700">
-              <h3 className="text-lg font-semibold mb-4">Create Virtual Device</h3>
-              <div className="flex gap-4">
-                <input
-                  type="text"
-                  value={newDeviceName}
-                  onChange={(e) => setNewDeviceName(e.target.value)}
-                  onKeyDown={(e) => e.key === "Enter" && handleCreateDevice()}
-                  placeholder="Device name (e.g., VAC-4)"
-                  className="flex-1 px-4 py-2 bg-gray-700 rounded-lg border border-gray-600 focus:border-primary-500 focus:outline-none"
-                />
+              <div className="flex items-center justify-between gap-4">
+                <div>
+                  <h3 className="text-lg font-semibold">File input</h3>
+                  <p className="text-sm text-gray-400">Add a WAV, MP3, FLAC, OGG, M4A, or AIFF file as a looped input source.</p>
+                </div>
                 <button
-                  onClick={handleCreateDevice}
-                  className="px-6 py-2 bg-primary-600 hover:bg-primary-700 rounded-lg transition-colors"
+                  onClick={handleAddAudioFile}
+                  className="flex items-center gap-2 px-4 py-2 bg-primary-600 hover:bg-primary-700 rounded-lg transition-colors"
                 >
-                  Create
+                  <FileAudio className="w-4 h-4" />
+                  Add audio file
                 </button>
               </div>
+            </div>
+            <div className="rounded-xl border border-gray-700 bg-gray-800 p-6">
+              <h3 className="text-lg font-semibold mb-2">Virtual endpoints</h3>
+              <p className="text-sm text-gray-400">
+                VAC routes to real virtual endpoints installed in the operating system. Install VB-Cable,
+                BlackHole, or a PipeWire virtual sink, then refresh this page to use it. VAC cannot create a
+                kernel or CoreAudio driver from the application alone.
+              </p>
             </div>
           </div>
         )}
@@ -728,12 +934,12 @@ function App() {
         {activeTab === "mobile" && (
           <div className="bg-gray-800 rounded-xl p-6 border border-gray-700">
             <h2 className="text-xl font-semibold mb-4">Mobile Companion</h2>
-            <div className="space-y-4">
-              <p className="text-gray-400">Pair with mobile app to use phone microphone as input source.</p>
-              <div className="bg-gray-700 rounded-lg p-6 text-center">
-                <QrCodePlaceholder />
-                <p className="text-sm text-gray-400 mt-4">Scan QR code with mobile app to pair</p>
-              </div>
+            <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-6">
+              <p className="font-medium text-amber-200">Mobile pairing is not available in this build.</p>
+              <p className="mt-2 text-sm text-gray-300">
+                A companion client and authenticated local-network audio protocol are required before pairing
+                can be enabled.
+              </p>
             </div>
           </div>
         )}
@@ -775,6 +981,21 @@ function App() {
                   <option value={44100}>44.1 kHz</option>
                   <option value={48000}>48 kHz</option>
                   <option value={96000}>96 kHz</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-300 mb-2">Default Preset</label>
+                <select
+                  value={config?.default_preset ?? ""}
+                  onChange={async (e) => {
+                    const next = { ...config!, default_preset: e.target.value || null };
+                    setConfig(next);
+                    try { await invoke("update_config", { config: next }); } catch {}
+                  }}
+                  className="w-full px-4 py-2 bg-gray-700 rounded-lg border border-gray-600 focus:border-primary-500 focus:outline-none"
+                >
+                  <option value="">None</option>
+                  {presetNames.map((preset) => <option key={preset} value={preset}>{preset}</option>)}
                 </select>
               </div>
               <div>
@@ -843,24 +1064,6 @@ function App() {
           </div>
         </div>
       )}
-    </div>
-  );
-}
-
-function QrCodePlaceholder() {
-  return (
-    <div className="w-24 h-24 bg-white rounded grid grid-cols-5 grid-rows-5 gap-0.5 p-2 mx-auto">
-      {Array.from({ length: 25 }).map((_, i) => (
-        <div
-          key={i}
-          className={`rounded-sm ${
-            (i === 0 || i === 1 || i === 4 || i === 5 || i === 6 || i === 9 || i === 10 ||
-             i === 14 || i === 15 || i === 16 || i === 19 || i === 20 || i === 24)
-              ? "bg-black"
-              : "bg-gray-200"
-          }`}
-        />
-      ))}
     </div>
   );
 }

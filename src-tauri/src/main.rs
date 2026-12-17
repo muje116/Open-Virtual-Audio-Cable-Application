@@ -1,21 +1,22 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use std::sync::Arc;
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::Manager;
+use tokio::sync::Mutex;
 use vac::audio::AudioEngine;
 use vac::config::AppConfig;
 use vac::devices::DeviceManager;
 use vac::routing::RoutingMatrix;
 use vac::{AppState, InnerState};
-use std::sync::Arc;
-use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::Manager;
-use tokio::sync::Mutex;
 
 #[tokio::main]
 async fn main() {
+    let app_config = AppConfig::load().unwrap_or_default();
     let audio_engine = AudioEngine::new().await;
+    audio_engine.set_runtime_config(app_config.sample_rate, app_config.buffer_size);
     let routing_matrix = RoutingMatrix::new();
     let device_manager = DeviceManager::new();
-    let app_config = AppConfig::load().unwrap_or_default();
 
     let state = AppState(Arc::new(Mutex::new(InnerState {
         audio_engine,
@@ -26,18 +27,22 @@ async fn main() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
+        .plugin(tauri_plugin_dialog::init())
         .manage(state)
         .invoke_handler(tauri::generate_handler![
             vac::commands::get_audio_devices,
+            vac::commands::get_virtual_driver_status,
             vac::commands::start_audio_capture,
             vac::commands::stop_audio_capture,
-            vac::commands::create_virtual_device,
-            vac::commands::delete_virtual_device,
+            vac::commands::add_audio_file,
+            vac::commands::remove_audio_file,
             vac::commands::set_route,
             vac::commands::remove_route,
             vac::commands::get_routes,
             vac::commands::set_volume,
             vac::commands::set_mute,
+            vac::commands::set_solo,
+            vac::commands::set_pan,
             vac::commands::set_device_dsp,
             vac::commands::get_device_dsp,
             vac::commands::save_preset,
@@ -88,24 +93,22 @@ async fn main() {
                 .icon(icon)
                 .tooltip("Virtual Audio Cable")
                 .menu(&menu)
-                .on_menu_event(|app_handle, event| {
-                    match event.id().as_ref() {
-                        "show" => {
-                            if let Some(window) = app_handle.get_webview_window("main") {
-                                let _ = window.show();
-                                let _ = window.set_focus();
-                            }
+                .on_menu_event(|app_handle, event| match event.id().as_ref() {
+                    "show" => {
+                        if let Some(window) = app_handle.get_webview_window("main") {
+                            let _ = window.show();
+                            let _ = window.set_focus();
                         }
-                        "hide" => {
-                            if let Some(window) = app_handle.get_webview_window("main") {
-                                let _ = window.hide();
-                            }
-                        }
-                        "quit" => {
-                            app_handle.exit(0);
-                        }
-                        _ => {}
                     }
+                    "hide" => {
+                        if let Some(window) = app_handle.get_webview_window("main") {
+                            let _ = window.hide();
+                        }
+                    }
+                    "quit" => {
+                        app_handle.exit(0);
+                    }
+                    _ => {}
                 })
                 .on_tray_icon_event(|tray, event| {
                     if let TrayIconEvent::Click {
