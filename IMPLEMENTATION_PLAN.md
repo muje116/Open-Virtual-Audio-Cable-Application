@@ -1,6 +1,6 @@
 # VAC Implementation Plan
 
-Status: implementation pass updated 2026-10-26
+Status: implementation plan snapshot from 2026-10-26; branch-integrated and re-audited 2026-12-17
 
 This document is the implementation source of truth. The older project-status documents describe the intended architecture, but several items there are UI-only or metadata-only and should not be treated as complete.
 
@@ -12,10 +12,10 @@ The first release should prioritize reliable desktop routing on Windows. macOS a
 
 ## Audit Summary
 
-### Implemented and verified
+### Implemented in source (verification status varies by platform)
 
 - React/Tauri UI, routing matrix, device lists, FX controls, presets, settings, tray shell, and diagnostics panels are wired to the native backend.
-- `npm run build` passes and `cargo test --manifest-path src-tauri/Cargo.toml` passes with 24 Rust tests.
+- `corepack pnpm build` passes in the current workspace. The source currently declares 25 Rust tests, but Rust/Cargo are unavailable here, so the Rust suite has not been run in this session. Platform builds and physical-device behaviors are not verified by the frontend build.
 - Microphone enumeration, physical speaker output, Windows default speaker loopback, and per-speaker loopback capture are implemented.
 - Routes mix into a shared output stream with sample-rate conversion, channel mapping, bounded queues, per-route volume, mute, solo, pan, and soft output limiting.
 - Stable device identities use Windows WASAPI endpoint IDs where available, with a friendly-name fallback on other platforms.

@@ -111,6 +111,7 @@ function App() {
   const [selectedInput, setSelectedInput] = useState<string | null>(null);
   const [selectedOutput, setSelectedOutput] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [backendAvailable, setBackendAvailable] = useState(false);
   const [presetNames, setPresetNames] = useState<string[]>([]);
   const [dspSettings, setDspSettings] = useState<Record<string, DspSettings>>({});
   const [diagnostics, setDiagnostics] = useState<RuntimeDiagnostics | null>(null);
@@ -131,6 +132,7 @@ function App() {
   const loadDevices = useCallback(async () => {
     try {
       const devices = await invoke<BackendDevice[]>("get_audio_devices");
+      setBackendAvailable(true);
       const mapped: Device[] = devices.map((d) => ({
         id: d.id,
         name: d.name,
@@ -156,6 +158,7 @@ function App() {
       setInputDevices(inputs);
       setOutputDevices(outputs);
     } catch (error) {
+      setBackendAvailable(false);
       console.error("Failed to load devices:", error);
       setInputDevices([
         { id: "mic_1", name: "Default Microphone", deviceType: "Microphone", sampleRate: 48000, channels: 2 },
@@ -295,7 +298,8 @@ function App() {
         setRoutes(routes.filter((r) => r !== existingRoute));
       } catch (error) {
         console.error("Failed to remove route:", error);
-        notify("error", `Failed to remove route: ${String(error)}`);
+        await loadRoutes();
+        notify("error", `Could not confirm route removal: ${String(error)}`);
       }
     } else {
       try {
@@ -309,7 +313,8 @@ function App() {
         setRoutes([...routes, { inputId, outputId, volume: 100, muted: false, solo: false, pan: 0 }]);
       } catch (error) {
         console.error("Failed to set route:", error);
-        notify("error", `Failed to set route: ${String(error)}`);
+        await loadRoutes();
+        notify("error", `Route state refreshed; capture may not have started: ${String(error)}`);
       }
     }
   };
@@ -443,7 +448,8 @@ function App() {
       notify("success", `Preset loaded: ${name}`);
     } catch (error) {
       console.error("Failed to load preset:", error);
-      notify("error", "Failed to load preset");
+      await loadRoutes();
+      notify("error", "Preset may have restored partially; refreshed route state");
     }
   };
 
@@ -504,6 +510,18 @@ function App() {
     }
   };
 
+  const persistConfig = async (next: AppConfig) => {
+    const previous = config;
+    setConfig(next);
+    try {
+      await invoke("update_config", { config: next });
+    } catch (error) {
+      setConfig(previous);
+      console.error("Failed to update settings:", error);
+      notify("error", "Could not save settings");
+    }
+  };
+
   const handleAddRoute = () => {
     if (inputDevices.length > 0 && outputDevices.length > 0) {
       const inputId = selectedInput || inputDevices[0].id;
@@ -512,18 +530,35 @@ function App() {
     }
   };
 
+  const toggleAllRoutesMute = useCallback(async () => {
+    if (routes.length === 0) return;
+    const nextMuted = routes.some((route) => !route.muted);
+    setRoutes((current) => current.map((route) => ({ ...route, muted: nextMuted })));
+    const results = await Promise.allSettled(
+      routes.map((route) => invoke("set_mute", {
+        inputId: route.inputId,
+        outputId: route.outputId,
+        muted: nextMuted,
+      }))
+    );
+    if (results.some((result) => result.status === "rejected")) {
+      await loadRoutes();
+      notify("error", "Some routes could not be updated; refreshed route state");
+    }
+  }, [routes, loadRoutes, notify]);
+
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key === "m") {
+      const target = e.target as HTMLElement | null;
+      const editingText = target?.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target?.tagName ?? "");
+      if (!editingText && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "m") {
         e.preventDefault();
-        for (const r of routes) {
-          handleMuteToggle(r.inputId, r.outputId);
-        }
+        void toggleAllRoutesMute();
       }
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  });
+  }, [toggleAllRoutesMute]);
 
   const loopbackActive = routes.some((r) => r.inputId.startsWith("loopback_"));
   const availableDeviceIds = new Set([...inputDevices, ...outputDevices].map((device) => device.id));
@@ -616,6 +651,11 @@ function App() {
       </header>
 
       <main className="p-6">
+        {!isLoading && !backendAvailable && (
+          <div role="status" className="mb-5 rounded-xl border border-amber-400/30 bg-amber-400/10 px-4 py-3 text-sm text-amber-200">
+            Preview mode: sample devices are mock data because the desktop backend is unavailable. Audio, presets, and settings will not persist.
+          </div>
+        )}
         {activeTab === "dashboard" && (
           <div className="space-y-6">
             {isLoading ? (
@@ -954,8 +994,7 @@ function App() {
                   value={config?.buffer_size ?? 512}
                   onChange={async (e) => {
                     const next = { ...config!, buffer_size: parseInt(e.target.value, 10) };
-                    setConfig(next);
-                    try { await invoke("update_config", { config: next }); } catch {}
+                    await persistConfig(next);
                   }}
                   className="w-full px-4 py-2 bg-gray-700 rounded-lg border border-gray-600 focus:border-primary-500 focus:outline-none"
                 >
@@ -973,8 +1012,7 @@ function App() {
                   value={config?.sample_rate ?? 48000}
                   onChange={async (e) => {
                     const next = { ...config!, sample_rate: parseInt(e.target.value, 10) };
-                    setConfig(next);
-                    try { await invoke("update_config", { config: next }); } catch {}
+                    await persistConfig(next);
                   }}
                   className="w-full px-4 py-2 bg-gray-700 rounded-lg border border-gray-600 focus:border-primary-500 focus:outline-none"
                 >
@@ -989,8 +1027,7 @@ function App() {
                   value={config?.default_preset ?? ""}
                   onChange={async (e) => {
                     const next = { ...config!, default_preset: e.target.value || null };
-                    setConfig(next);
-                    try { await invoke("update_config", { config: next }); } catch {}
+                    await persistConfig(next);
                   }}
                   className="w-full px-4 py-2 bg-gray-700 rounded-lg border border-gray-600 focus:border-primary-500 focus:outline-none"
                 >
@@ -1004,8 +1041,7 @@ function App() {
                   value={config?.theme ?? "dark"}
                   onChange={async (e) => {
                     const next = { ...config!, theme: e.target.value };
-                    setConfig(next);
-                    try { await invoke("update_config", { config: next }); } catch {}
+                    await persistConfig(next);
                   }}
                   className="w-full px-4 py-2 bg-gray-700 rounded-lg border border-gray-600 focus:border-primary-500 focus:outline-none"
                 >
@@ -1034,8 +1070,7 @@ function App() {
                 <button
                   onClick={async () => {
                     const next = { ...config!, start_minimized: !config?.start_minimized };
-                    setConfig(next);
-                    try { await invoke("update_config", { config: next }); } catch {}
+                    await persistConfig(next);
                   }}
                   className={`w-12 h-6 rounded-full relative transition-colors ${
                     config?.start_minimized ? "bg-primary-600" : "bg-gray-600"
