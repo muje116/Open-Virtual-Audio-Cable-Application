@@ -19,6 +19,8 @@ jobs:
           version: 9
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+      - name: Frontend unit tests
+        run: pnpm test
       - name: TypeScript and Vite production build
         run: pnpm build
 

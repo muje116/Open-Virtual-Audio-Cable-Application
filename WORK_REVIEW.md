@@ -6,11 +6,13 @@ This branch was merged with the latest `origin/development` source (`2c60d68`, â
 
 - CI uses pnpm and the local Tauri CLI, and now triggers on the PR's `development` target.
 - Responsive UI theme styling and focus states remain in `src/index.css`.
-- Settings failure rollback and a clear browser-preview-only warning were added in earlier iterations; re-check their presence against the merged UI before treating them as current guarantees.
+- Settings updates now roll back on persistence failure, and browser fallback devices are clearly labeled as preview-only.
 - Routing validation/idempotence and sample-meter helpers were added earlier; the incoming implementation contains its own richer route/DSP/meter code.
 - The current merged source includes audio-file playback, device inventory refresh/recovery, Windows default and per-speaker loopback, sample-rate/channel conversion, per-route pan/solo, bounded output mixing, DSP, virtual-driver detection, and peak/RMS/clipping diagnostics. These are source-level features, not proof of OS/hardware behavior.
 
 ## Still incomplete per IMPLEMENTATION_PLAN.md
+
+**Not all features in the plan are complete.** Independent Monitor/Stream/Voice/VOD buses, mobile/network audio, driver installation and repair, native hotplug notifications, application/session capture, and signed installers remain outstanding. The merge should not be read as confirmation that the full product plan is finished.
 
 - The routing model remains a flat matrix; independent Monitor/Stream/Voice/VOD buses and recording/grouping/ducking are not implemented.
 - VAC detects external virtual drivers; it does not install signed drivers or manage complete repair/uninstall flows.
@@ -20,6 +22,7 @@ This branch was merged with the latest `origin/development` source (`2c60d68`, â
 
 ## Verification
 
+- `corepack pnpm test` passes (3 tests for audio level conversion edge cases).
 - `corepack pnpm build` passes after integrating the latest frontend changes.
 - `git diff --check` passes.
 - There are 25 Rust `#[test]` declarations in the current source, but this workspace has no `cargo`/`rustc`; they have **not** been run here. Native builds, Clippy/rustfmt, hardware audio validation, and cross-platform behavior remain unverified.

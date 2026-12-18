@@ -7,6 +7,7 @@ import { VuMeter } from "./components/VuMeter";
 import { DeviceList } from "./components/DeviceList";
 import { FxChain } from "./components/FxChain";
 import { Presets } from "./components/Presets";
+import { dbfsToMeterPercent } from "./utils/audioMetrics";
 
 interface Device {
   id: string;
@@ -714,7 +715,7 @@ function App() {
                         const peakDb = recent.length > 0
                           ? recent.reduce((level, r) => Math.max(level, r.peak_db), -120)
                           : -120;
-                        const level = Math.max(0, Math.min(100, ((peakDb + 60) / 60) * 100));
+                        const level = dbfsToMeterPercent(peakDb);
                         return <VuMeter key={device.id} level={level} db={peakDb} label={device.name} />;
                       })}
                     </div>
@@ -732,7 +733,7 @@ function App() {
                         const peakDb = recent.length > 0
                           ? recent.reduce((level, r) => Math.max(level, r.peak_db), -120)
                           : -120;
-                        const level = Math.max(0, Math.min(100, ((peakDb + 60) / 60) * 100));
+                        const level = dbfsToMeterPercent(peakDb);
                         return <VuMeter key={device.id} level={level} db={peakDb} label={device.name} />;
                       })}
                     </div>
