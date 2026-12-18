@@ -9,7 +9,7 @@ export function VuMeter({ level, db = -120, label }: VuMeterProps) {
     <div className="space-y-2">
       <div className="flex justify-between text-sm">
         <span className="text-gray-400">{label}</span>
-        <span className="text-gray-300">{db.toFixed(1)} dB</span>
+        <span className="text-gray-300">{db <= -60 ? "−∞" : `${db.toFixed(1)} dBFS`}</span>
       </div>
       <div className="relative h-4 bg-gray-700 rounded-full overflow-hidden">
         <div

@@ -32,6 +32,17 @@ The first release should prioritize reliable desktop routing on Windows. macOS a
 - File playback is a basic looped source. Pause, seek, transport state, soundboard clips, network audio, and mobile microphone pairing remain.
 - Native plugin hosting, MIDI/Stream Deck control, undo/redo, cross-platform endpoint adapters, CI hardware tests, signed installers, and performance telemetry remain.
 
+### Explicit remaining task list
+
+**Not all features in the plan are complete.** Independent Monitor/Stream/Voice/VOD buses, mobile/network audio, driver installation and repair, native hotplug notifications, application/session capture, and signed installers remain listed as outstanding. The merge should not be read as confirmation that the full product plan is finished.
+
+- [ ] Implement independent Monitor/Stream/Voice/VOD buses with per-bus outputs, masters, and source routing.
+- [ ] Implement an authenticated mobile/network audio source with pairing, jitter handling, reconnect, and status.
+- [ ] Provide actionable driver installation/version/repair/uninstall flows; produce signed packages only with platform signing prerequisites.
+- [ ] Add native Windows/macOS/Linux hotplug notifications and identity-aware route reconciliation.
+- [ ] Add application/session capture where the platform APIs support it, with clear unsupported-platform behavior.
+- [ ] Build and smoke-test signed installers/upgrades/rollback on supported platforms.
+
 ## Professional Feature Baseline
 
 The feature target is based on the common capabilities of established systems such as Voicemeeter, SteelSeries Sonar, and Elgato Wave Link:
@@ -157,7 +168,7 @@ Acceptance: a phone microphone can be paired on the local network, routed to a p
 ### Phase 9: Verification and release quality [PARTIAL]
 
 - Rust unit coverage now includes resampling, channel mapping, route defaults, pan, limiter behavior, DSP state, and signal statistics. Device reconciliation, preset migration, queue overflow, frontend tests, and hardware tests remain.
-- Add frontend tests for route toggles, optimistic-update rollback, presets, device filtering, settings, and error states.
+- Added Vitest coverage for meter conversions (silence, non-finite, and over-range inputs). Still add component/IPC tests for route toggles, optimistic rollback, presets, device filtering, settings, and error states.
 - Add platform integration tests for endpoint enumeration, loopback capture, output creation, virtual-driver detection, and hotplug.
 - Add a manual hardware matrix covering microphone, USB interface, Bluetooth headset, HDMI/display audio, multiple speakers, virtual driver, and different sample rates.
 - Measure startup time, CPU, memory, end-to-end latency, drift, dropouts, and recovery time.
